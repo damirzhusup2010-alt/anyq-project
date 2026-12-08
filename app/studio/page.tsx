@@ -1,0 +1,424 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowRight,
+  BookOpen,
+  BookOpenText,
+  Calculator,
+  Check,
+  ClipboardList,
+  ExternalLink,
+  Feather,
+  FileText,
+  Glasses,
+  Globe2,
+  Layers3,
+  Leaf,
+  ListOrdered,
+  PencilLine,
+  Printer,
+  Ruler,
+  ShieldCheck,
+  SlidersHorizontal,
+  Timer,
+} from "lucide-react";
+import { PhotoInput } from "../../components/PhotoInput";
+import { useLanguage } from "../../components/Navbar";
+import { analyze, cardText, fallbackAdapt } from "../../lib/analyzer";
+import { demos } from "../../lib/demoData";
+import { ui } from "../../lib/i18n";
+import { worksheetHref } from "../../lib/shareUrl";
+import type {
+  AdaptResult,
+  Grade,
+  Input,
+  Language,
+  Profile,
+} from "../../lib/types";
+import { MetricsComparison } from "../../components/MetricsComparison";
+import { PrintSheet } from "../../components/PrintSheet";
+const initial: Input = {
+  text: demos[0].text,
+  profile: "decoding",
+  level: 1,
+  sor: false,
+  grade: "5-11",
+};
+const profiles = {
+  decoding: BookOpenText,
+  multistep: ListOrdered,
+  fatigue: Timer,
+  low_vision: Glasses,
+};
+const demoIcons = [Leaf, Calculator, Feather];
+export default function Studio() {
+  const { lang } = useLanguage();
+  const [photo, setPhoto] = useState(""),
+    [printedPhoto, setPrintedPhoto] = useState(""),
+    [include, setInclude] = useState(false),
+    [message, setMessage] = useState<"unread" | "tooLarge" | null>(null);
+  const [original, setOriginal] = useState(initial.text);
+  const [photoVersion, setPhotoVersion] = useState(0);
+  const [input, setInput] = useState(initial);
+  const [source, setSource] = useState(initial);
+  const [card, setCard] = useState(() => fallbackAdapt(initial));
+  const [mode, setMode] = useState<AdaptResult["mode"]>("offline_fallback");
+  const [busy, setBusy] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  const [origin, setOrigin] = useState("");
+  useEffect(() => {
+    setOrigin(window.location.origin);
+    const demoId = new URLSearchParams(location.search).get("demo");
+    const index = demos.findIndex((d) => d.id === demoId);
+    if (index >= 0) loadDemo(index);
+    return () => active.current?.abort();
+  }, []);
+  const href = useMemo(
+    () =>
+      origin
+        ? worksheetHref(card, process.env.NEXT_PUBLIC_SITE_URL || origin)
+        : "",
+    [card, origin],
+  );
+  const t = ui[lang];
+  async function adapt(next: Input) {
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setMessage(null);
+    let result: AdaptResult;
+    try {
+      const body = JSON.stringify({
+        text: next.text,
+        barrier: next.profile,
+        supportLevel: next.level,
+        isSor: next.sor,
+        gradeGroup: next.grade,
+        uiLang: lang,
+        image: photo ? photo.split(",")[1] : undefined,
+      });
+      if (new Blob([body]).size >= 4000000) {
+        setMessage("tooLarge");
+        setBusy(false);
+        return;
+      }
+      const res = await fetch("/api/adapt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(18000),
+        ]),
+      });
+      if (!res.ok) throw new Error();
+      result = await res.json();
+    } catch {
+      result = {
+        mode: "offline_fallback",
+        card: fallbackAdapt(next),
+        photoUnread: !!photo,
+      };
+    }
+    if (controller.signal.aborted) return;
+    if (result.photoUnread) {
+      setMessage("unread");
+      if (!next.text.trim()) {
+        setBusy(false);
+        return;
+      }
+    }
+    const demo = demos.find((d) => d.text === next.text);
+    setCard({
+      ...result.card,
+      adaptedTable:
+        result.card.adaptedTable ?? (!photo ? demo?.adaptedTable : undefined),
+    });
+    setOriginal(result.sourceText ?? next.text);
+    setPrintedPhoto(photo);
+    setMode(result.mode);
+    setSource(next);
+    setBusy(false);
+  }
+  function loadDemo(i: number) {
+    const d = demos[i];
+    const next = {
+      profile: d.profile,
+      level: d.level,
+      text: d.text,
+      sor: d.sor,
+      grade: d.band,
+    };
+    setInput(next);
+    active.current?.abort();
+    setBusy(false);
+    setSource(next);
+    setCard({
+      ...fallbackAdapt(next),
+      adaptedTable: d.adaptedTable,
+      demoAudioUrl: d.demoAudioUrl,
+    });
+    setPhoto("");
+    setPhotoVersion((v) => v + 1);
+    setInclude(false);
+    setPrintedPhoto("");
+    setOriginal(d.text);
+    setMessage(null);
+    setMode("offline_fallback");
+  }
+  const before = analyze(original, source.sor, source.grade);
+  const after = analyze(
+    [
+      card.adaptedText,
+      card.visualSupport?.description,
+      ...(card.visualSupport?.keyPoints ?? []),
+      ...(card.adaptedTable?.rows.flat() ?? []),
+      card.learningGoal,
+      cardText(card),
+      ...card.steps.map((s) => s.hint),
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    source.sor,
+    source.grade,
+    card.descriptors,
+    card.lang,
+  );
+  return (
+    <>
+      <main className="wrap">
+        <div className="hero no-print">
+          <div>
+            <h1>{t.title}</h1>
+            <p>{t.intro}</p>
+          </div>
+          <div className="illustration" aria-hidden>
+            <div className="notebook back" />
+            <div className="notebook front">
+              <i />
+              <i />
+              <i />
+              <i />
+            </div>
+            <Ruler className="ruler" size={86} strokeWidth={1.1} />
+            <div className="pencil" />
+          </div>
+        </div>
+        <div className="columns">
+          <div className="left no-print">
+            <section className="panel">
+              <div className="panelhead">
+                <span className="iconbox lavender">
+                  <FileText size={22} />
+                </span>
+                <h2>{t.input}</h2>
+              </div>
+              <div className="formbody">
+                <h3 className="label">{t.demos}</h3>
+                <div className="demogrid">
+                  {demos.slice(0, 3).map((d, i) => {
+                    const Icon = demoIcons[i];
+                    return (
+                      <button
+                        key={i}
+                        onClick={() => loadDemo(i)}
+                        className={"demo demo" + i}
+                        aria-pressed={input.text === d.text}
+                      >
+                        <Icon size={19} />
+                        <strong>{d.names[lang === "ru" ? 0 : 1]}</strong>
+                        <small>
+                          {d.grade} {t.grade} · {d.lang === "ru" ? "RU" : "KK"}
+                          {d.sor ? " · " + (lang === "ru" ? "СОР" : "БЖБ") : ""}
+                        </small>
+                      </button>
+                    );
+                  })}
+                </div>
+                <label className="field">
+                  <span>{t.text}</span>
+                  <textarea
+                    maxLength={80000}
+                    value={input.text}
+                    placeholder={t.placeholder}
+                    onChange={(e) =>
+                      setInput({ ...input, text: e.target.value })
+                    }
+                  />
+                </label>
+                <PhotoInput
+                  key={photoVersion}
+                  lang={lang}
+                  photo={photo}
+                  onChange={(v) => {
+                    active.current?.abort();
+                    setBusy(false);
+                    setPhoto(v);
+                    setMessage(null);
+                    if (v && !photo && demos.some((d) => d.text === input.text))
+                      setInput({ ...input, text: "" });
+                  }}
+                />
+                {(photo || printedPhoto) && (
+                  <label className="photocheck">
+                    <input
+                      type="checkbox"
+                      checked={include}
+                      onChange={(e) => setInclude(e.target.checked)}
+                    />
+                    {t.includePhoto}
+                  </label>
+                )}
+                {input.sor && <p className="hint">{t.rubricHint}</p>}
+              </div>
+            </section>
+            <section className="panel">
+              <div className="panelhead">
+                <span className="iconbox cream">
+                  <SlidersHorizontal size={22} />
+                </span>
+                <h2>{t.settings}</h2>
+              </div>
+              <div className="formbody">
+                <h3 className="label">{t.profile}</h3>
+                <div className="profilegrid">
+                  {(Object.keys(profiles) as Profile[]).map((p) => {
+                    const Icon = profiles[p];
+                    return (
+                      <button
+                        key={p}
+                        aria-pressed={input.profile === p}
+                        onClick={() => setInput({ ...input, profile: p })}
+                      >
+                        <Icon size={19} />
+                        {t[p]}
+                        <span className="radio">
+                          {input.profile === p && <Check size={10} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <h3 className="label">{t.support}</h3>
+                <div className="levels">
+                  {([1, 2] as const).map((l) => (
+                    <button
+                      key={l}
+                      aria-pressed={input.level === l}
+                      onClick={() => setInput({ ...input, level: l })}
+                    >
+                      <b>{l}</b>
+                      {l === 1 ? t.one : t.two}
+                    </button>
+                  ))}
+                </div>
+                <div className="mode">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={input.sor}
+                      onChange={(e) =>
+                        setInput({ ...input, sor: e.target.checked })
+                      }
+                    />
+                    {t.mode}
+                  </label>
+                  {input.sor && (
+                    <label>
+                      {t.band}
+                      <select
+                        value={input.grade}
+                        onChange={(e) =>
+                          setInput({ ...input, grade: e.target.value as Grade })
+                        }
+                      >
+                        <option value="2-4">2–4</option>
+                        <option value="5-11">5–11</option>
+                      </select>
+                    </label>
+                  )}
+                </div>
+                {message && (
+                  <p className="hint" role="status">
+                    {t[message]}
+                  </p>
+                )}
+                <button
+                  className="primary"
+                  disabled={busy || (!input.text.trim() && !photo)}
+                  onClick={() => adapt(input)}
+                >
+                  {busy ? t.loading : t.adapt}
+                  <ArrowRight size={18} />
+                </button>
+              </div>
+            </section>
+          </div>
+          <div className="right">
+            <MetricsComparison before={before} after={after} lang={lang} />
+            <section className="panel result">
+              <div className="panelhead no-print">
+                <span className="iconbox peach">
+                  <ClipboardList size={22} />
+                </span>
+                <h2>{t.preview}</h2>
+                <span className="a4">A4</span>
+              </div>
+              <div className="sheetwrap">
+                <p className="editnote no-print">
+                  <PencilLine size={15} />
+                  {t.edit}
+                </p>
+                <div className="modebadge no-print" role="status">
+                  {mode === "ai" ? t.ai : t.local}
+                </div>
+                <PrintSheet
+                  photo={include ? printedPhoto : undefined}
+                  localhost={
+                    !!origin &&
+                    ["localhost", "127.0.0.1"].includes(
+                      new URL(origin).hostname,
+                    )
+                  }
+                  card={card}
+                  href={href}
+                  set={(c) => {
+                    active.current?.abort();
+                    setBusy(false);
+                    setCard({ ...c, demoAudioUrl: undefined });
+                  }}
+                  sor={source.sor}
+                />
+              </div>
+              <div className="printbar no-print">
+                {(input !== source || photo !== printedPhoto) && (
+                  <p role="status">{t.pending}</p>
+                )}
+                {href && (
+                  <a
+                    className="readerlink"
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <ExternalLink size={16} />
+                    {t.openReader}
+                  </a>
+                )}
+                <button onClick={() => window.print()}>
+                  <Printer size={17} />
+                  {t.print}
+                </button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+      <footer className="wrap no-print">
+        <ShieldCheck size={16} />
+        {t.privacy}
+      </footer>
+    </>
+  );
+}
