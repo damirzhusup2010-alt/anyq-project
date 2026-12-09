@@ -5,3 +5,5 @@
 node_modules
 *.tsbuildinfo
 .DS_Store
+.agents/
+.codex-tmp/

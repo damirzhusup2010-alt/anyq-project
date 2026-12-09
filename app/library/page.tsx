@@ -26,7 +26,10 @@ export default function Library() {
     .sort((a, b) => a.grade - b.grade);
   return (
     <main className="wrap library">
-      <h1>{t.library}</h1>
+      <div className="catalog-heading">
+        <h1>{t.library}</h1>
+        <p role="status">{t.materials} <strong>{items.length}</strong> / {demos.length}</p>
+      </div>
       <div className="filters">
         {[
           {
@@ -66,13 +69,14 @@ export default function Library() {
             href={"/studio?demo=" + d.id}
             className="panel librarycard"
           >
-            
-            <span>
-              <small>{d.names[n]}</small> <small>{d.grade} {t.grade}</small> <small>{d.lang === "kk" ? "Қаз" : "Рус"}</small>
-            </span>
-            <h2>{d.titles[n]}</h2>
-            <p lang={d.lang}>{d.text}</p>
-            <ArrowUpRight size={19} />
+            <span className="catalog-grade"><b>{d.grade}</b>{t.grade}</span>
+            <div className="catalog-description">
+              <span>{d.names[n]}</span>
+              <h2>{d.titles[n]}</h2>
+              <p lang={d.lang}>{d.text}</p>
+            </div>
+            <small className="catalog-language">{d.lang === "kk" ? "Қазақша" : "Русский"}</small>
+            <ArrowUpRight aria-hidden="true" size={21} />
           </Link>
         ))}
       </div>

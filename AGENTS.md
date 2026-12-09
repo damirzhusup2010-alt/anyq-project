@@ -25,3 +25,34 @@
 - `components/` — модульные UI-компоненты, включая `PrintSheet.tsx` и `MetricsComparison.tsx`.
 - `app/page.tsx` — рабочее место учителя (ввод → настройки → редактирование → печать / QR).
 - `app/view/page.tsx` — экран ученика по QR-коду (линейка чтения, пастельный фон, чекбоксы, озвучка).
+
+# Design Direction
+
+Act as a senior product designer and award-winning art director.
+
+Never produce generic AI-looking websites.
+
+## Visual rules
+- Every website must have its own visual identity.
+- Avoid generic SaaS templates.
+- Avoid unnecessary gradients and glassmorphism.
+- Avoid repetitive card-based layouts.
+- Never use Inter as the automatic font choice.
+- Use intentional typography and strong visual hierarchy.
+- Use asymmetrical layouts when appropriate.
+- Use high-quality imagery.
+- Pay attention to whitespace and proportions.
+- Use subtle, purposeful animations.
+- Make every section visually distinct.
+
+## Workflow
+1. Study the project and its audience.
+2. Define a visual concept before coding.
+3. Choose fonts, colors and layout direction.
+4. Build the complete responsive website.
+5. Review the result as a professional designer.
+6. Fix anything that looks generic or unfinished.
+7. Test mobile and desktop layouts.
+
+Do not stop when the website merely works.
+It must look professionally art-directed.

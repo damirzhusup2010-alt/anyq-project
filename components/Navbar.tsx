@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { BookOpen } from "lucide-react";
 import { createContext, useContext, useEffect, useState } from "react";
 
 import { ui } from "../lib/i18n";
@@ -44,6 +45,7 @@ export function Navbar() {
     <header className="no-print">
       <div className="wrap bar">
         <Link className="brand" href="/">
+          <BookOpen aria-hidden="true" size={27} />
           ANYQ
         </Link>
         <nav className="mainnav">

@@ -191,3 +191,26 @@
   margin: 0.7em 0;
   color: var(--dim);
 }
+
+@media screen {
+  .reader-page { padding: clamp(20px,4vw,52px) 18px 64px; }
+  .reader-shell { max-width: 740px; }
+  .reader-brand { font: 700 16px/1.5 var(--font-sans); letter-spacing: 0; color: var(--accent); border-bottom: 2px solid var(--accent); padding-bottom: 12px; }
+  .reader-page h1 { max-width: 23ch; margin: 24px 0 16px; text-wrap: balance; }
+  .reader-meta { margin: -4px 0 18px; color: var(--dim); }
+  .progress-label { align-items: baseline; margin: 20px 0; font: 16px/1.5 var(--font-sans); }
+  .progress-label strong { color: var(--accent); font-variant-numeric: tabular-nums; }
+  .progress-label progress { height: 7px; }
+  .reader-settings, .reader-tools { font-family: var(--font-sans); }
+  .reader-settings { padding: 0; }
+  .reader-settings summary { min-height: 46px; }
+  .settings-grid { padding-bottom: 16px; }
+  .reader-page button, .reader-page select { border-radius: 6px; min-height: 44px; }
+  .reader-page article { border-top: 1px solid var(--border); margin-top: 22px; padding-top: 4px; }
+  .reader-steps li { margin: 0; border-width: 0 0 1px; border-radius: 0; padding: 16px 4px; }
+  .reader-steps li[aria-current="step"] { padding-inline: 12px; }
+  .reader-tools button:last-child, .reader-page .reader-demo { background: var(--accent); color: var(--surface); }
+  .reader-empty .reader-shell { margin-block: clamp(12px,6vh,64px); }
+  .reader-empty .reader-brand { max-width: 100%; }
+  .reader-empty .reader-demo { width: fit-content; }
+}

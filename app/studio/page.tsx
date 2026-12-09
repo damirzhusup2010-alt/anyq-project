@@ -209,7 +209,7 @@ export default function Studio() {
   );
   return (
     <>
-      <main className="wrap">
+      <main className="wrap workshop">
         <div className="hero no-print">
           <div>
             <h1>{t.title}</h1>

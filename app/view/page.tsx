@@ -49,10 +49,10 @@ function Reader({ card }: { card: Card }) {
       <div className="reader-shell">
         <div className="reader-brand">
           <BookOpen />
-          ANYQ <span>{t.reader}</span>
+          {t.reader}
         </div>
         <h1>{card.title || t.sheet}</h1>
-      {sheetMeta(card, card.lang) && <p>{sheetMeta(card, card.lang)}</p>}
+        {sheetMeta(card, card.lang) && <p className="reader-meta">{sheetMeta(card, card.lang)}</p>}
         <label className="progress-label">
           {count === done.length ? t.finished : t.progress}
           <strong>
@@ -251,25 +251,30 @@ export default function View() {
   const nav = useLanguage();
   const [lang, setLang] = useState<Language>("ru");
   useEffect(() => {
-    const url = new URL(window.location.href);
-    const d = url.searchParams.get("d");
-    const parsed = decodeWorksheetFromUrl((d ?? "") + url.hash.slice(1));
-    const language =
-      parsed?.lang ?? (navigator.language.startsWith("kk") ? "kk" : "ru");
-    document.documentElement.lang = language;
-    document.title = "ANYQ · " + ui[language].reader;
-    setLang(language);
-    setCard(parsed);
+    function readLocation() {
+      const url = new URL(window.location.href);
+      const parsed = decodeWorksheetFromUrl((url.searchParams.get("d") ?? "") + url.hash.slice(1));
+      setLang(parsed?.lang ?? (navigator.language.startsWith("kk") ? "kk" : "ru"));
+      setCard(parsed);
+    }
+    readLocation();
+    window.addEventListener("hashchange", readLocation);
+    return () => window.removeEventListener("hashchange", readLocation);
   }, []);
+  const interfaceLang = nav.manual ? nav.lang : lang;
+  useEffect(() => {
+    document.documentElement.lang = interfaceLang;
+    document.title = "ANYQ · " + ui[interfaceLang].reader;
+  }, [interfaceLang]);
   if (card === undefined) return null;
-  if (card) return <Reader card={card} />;
+  if (card) return <Reader key={window.location.href} card={card} />;
   const t = ui[nav.manual ? nav.lang : lang];
   return (
-    <main className="reader-page">
+    <main className="reader-page reader-empty">
       <div className="reader-shell">
         <div className="reader-brand">
           <BookOpen />
-          ANYQ
+          {t.reader}
         </div>
         <h1>{t.badLink}</h1>
         <p>{t.badText}</p>
