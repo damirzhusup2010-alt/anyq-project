@@ -103,7 +103,17 @@ export async function chatVision(
       )
         ? { plugins: [{ id: "file-parser", pdf: { engine: "native" } }] }
         : {}),
-      max_tokens: 4500,
+      ...(router
+        ? { max_tokens: 4500 }
+        : {
+            max_completion_tokens: 3200,
+            store: false,
+            chat_template_kwargs: { enable_thinking: false },
+            response_format: {
+              type: "json_schema",
+              json_schema: { name: "worksheet", schema },
+            },
+          }),
       temperature: 0.15,
       ...(router
         ? { provider: { max_price: { prompt: 0, completion: 0 } } }

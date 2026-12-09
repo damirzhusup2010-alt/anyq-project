@@ -1,3 +1,4 @@
+import { reserveAdaptWindow, type AdaptWindow } from "./adaptWindow.ts";
 import { createHmac } from "node:crypto";
 import {
   BlobNotFoundError,
@@ -17,6 +18,7 @@ const hot = new Map<string, number>();
 export async function reserveInference(
   request: Request,
   feature: "adapt" | "tts",
+  requestId?: string,
 ): Promise<Response | undefined> {
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin)
@@ -36,18 +38,36 @@ export async function reserveInference(
     .digest("hex")
     .slice(0, 24);
   const date = new Date().toISOString().slice(0, 10);
-  const path = "quotas/" + feature + "/" + date + ".json";
+  const path =
+    feature === "adapt"
+      ? "quotas/adapt/window-v2.json"
+      : "quotas/tts/" + date + ".json";
   const minute = Math.floor(Date.now() / 60000);
-  const denied = () =>
-    Response.json(
-      { error: "quota" },
+  const denied = (until: number) => {
+    const seconds = Math.max(1, Math.ceil((until - Date.now()) / 1000));
+    console.info(
+      JSON.stringify({
+        event: "local_rate_limit",
+        feature,
+        requestId,
+        seconds,
+      }),
+    );
+    return Response.json(
+      { error: "local_rate_limit", retryAfter: seconds, requestId },
       {
         status: 429,
-        headers: { "Retry-After": "60", "Cache-Control": "no-store" },
+        headers: {
+          "Retry-After": String(seconds),
+          "Cache-Control": "no-store",
+          ...(requestId ? { "X-Anyq-Request-Id": requestId } : {}),
+        },
       },
     );
+  };
   const hotKey = feature + id;
-  if ((hot.get(hotKey) ?? 0) > Date.now()) return denied();
+  const until = hot.get(hotKey) ?? 0;
+  if (until > Date.now()) return denied(until);
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
       const current = await get(path, {
@@ -57,28 +77,40 @@ export async function reserveInference(
         if (e instanceof BlobNotFoundError) return null;
         throw e;
       });
-      const state: Counter =
+      const stored =
         current?.statusCode === 200
           ? await new Response(current.stream).json()
-          : { total: 0, clients: {} };
-      const user = state.clients[id] ?? { day: 0, minute, count: 0 };
-      if (user.minute !== minute) {
-        user.minute = minute;
-        user.count = 0;
+          : null;
+      let state: Counter | AdaptWindow;
+      let retryAt = 0;
+      if (feature === "adapt") {
+        const decision = reserveAdaptWindow(
+          stored ?? { hits: [] },
+          id,
+          Date.now(),
+        );
+        retryAt = decision.retryAt ?? 0;
+        state = decision.state ?? { hits: [] };
+      } else {
+        const speech: Counter = stored ?? { total: 0, clients: {} };
+        const user = speech.clients[id] ?? { day: 0, minute, count: 0 };
+        if (user.minute !== minute) {
+          user.minute = minute;
+          user.count = 0;
+        }
+        if (speech.total >= 240 || user.day >= 90 || user.count >= 20)
+          retryAt = (minute + 1) * 60000;
+        user.day++;
+        user.count++;
+        speech.total++;
+        speech.clients[id] = user;
+        state = speech;
       }
-      if (
-        state.total >= (feature === "adapt" ? 120 : 240) ||
-        user.day >= (feature === "adapt" ? 40 : 90) ||
-        user.count >= (feature === "adapt" ? 8 : 20)
-      ) {
+      if (retryAt) {
         if (hot.size > 1024) hot.clear();
-        hot.set(hotKey, (minute + 1) * 60000);
-        return denied();
+        hot.set(hotKey, retryAt);
+        return denied(retryAt);
       }
-      user.count++;
-      user.day++;
-      state.total++;
-      state.clients[id] = user;
       try {
         await put(path, JSON.stringify(state), {
           access: "private",

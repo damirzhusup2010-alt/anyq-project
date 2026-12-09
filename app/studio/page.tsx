@@ -44,7 +44,7 @@ const initial: Input = {
   sor: false,
   grade: "5-11",
 };
-const serverIssues = ["unread", "configuration", "timeout", "quota", "upstream", "invalid_input", "invalid_output", "blocked"] as const;
+const serverIssues = ["unread", "configuration", "timeout", "quota", "provider_busy", "local_rate_limit", "upstream", "invalid_input", "invalid_output", "blocked"] as const;
 type AdaptIssue = typeof serverIssues[number] | "tooLarge" | "network";
 function readIssue(code:unknown, status:number):AdaptIssue {
   if (status === 413) return "tooLarge";
@@ -84,6 +84,7 @@ export default function Studio() {
   const href=published?.url ?? "";
   const cx=classroom[lang];
   const [completed,setCompleted]=useState(false);
+  const [retrySeconds,setRetrySeconds]=useState(0);
   const [reference,setReference]=useState("");
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -104,6 +105,7 @@ export default function Studio() {
     setMessage(null);
     setCompleted(false);
     setReference("");
+    setRetrySeconds(0);
     let timedOut = false;
     const timer = window.setTimeout(() => {
       timedOut = true;
@@ -144,6 +146,7 @@ export default function Studio() {
         return;
       }
       if (!res.ok || data?.mode !== "ai" || !data.card) {
+        if(data?.error==="local_rate_limit") setRetrySeconds(Number(res.headers.get("retry-after")) || 0);
         setMessage(readIssue(data?.error, res.status));
         return;
       }
@@ -251,6 +254,9 @@ export default function Studio() {
                     active.current?.abort();
                     setBusy(false);
                     setPhoto(v);
+                    setCompleted(false);
+                    setReference("");
+                    setRetrySeconds(0);
                     setMessage(null);
                     if (v) setInput((current) => demos.some((d) => d.text === current.text)
                       ? { ...current, text: "" } : current);
@@ -362,7 +368,7 @@ export default function Studio() {
                 {busy && <p className="hint" role="status">{photo ? t.readingFile : t.loading} <button type="button" onClick={()=>{active.current?.abort();setBusy(false);}}>{t.cancelRequest}</button></p>}
                 {message && (
                   <p className="hint" role="status">
-                    {t[message]} {reference && <small>({reference})</small>}
+                    {t[message]} {message==="local_rate_limit" && retrySeconds>0 && <span>{retrySeconds} {lang==="kk" ? "секунд" : "сек."}</span>} {reference && <small>({reference})</small>}
                   </p>
                 )}
                 <button

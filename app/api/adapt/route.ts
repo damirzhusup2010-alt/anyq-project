@@ -39,7 +39,7 @@ export async function POST(request: Request) {
     uiLang,
     exerciseKind,
   } = parsed.data;
-  const limited = await reserveInference(request, "adapt");
+  const limited = await reserveInference(request, "adapt", requestId);
   if (limited) return limited;
   const key = process.env.GEMINI_API_KEY?.trim() ?? "";
   const attachment = pdf || image || pages?.[0];

@@ -117,7 +117,9 @@ test("Адаптация сообщает об ошибках и повторя�
     assert.equal((await res.json()).card.descriptors[0].points, 8);
   }
   statuses = [429, 429, 429, 429];
-  assert.equal((await call()).status, 429);
+  const throttled = await call();
+  assert.equal(throttled.status, 429);
+  assert.equal((await throttled.json()).error, "provider_busy");
   fetchMock.mock.mockImplementation(async () =>
     Response.json({ candidates: [{ content: { parts: [{ text: "{}" }] } }] }),
   );
@@ -208,4 +210,62 @@ test("Неполный лист с потерей числа повторяет�
   );
   assert.equal(res.status, 200);
   assert.equal(calls, 2);
+});
+test("An upstream 429 passes the same image through Cloudflare and OpenRouter; mixed errors are not reported as exhausted quota", async (t) => {
+  const previous = { ...process.env };
+  t.after(() => {
+    process.env = previous;
+  });
+  Object.assign(process.env, {
+    GEMINI_API_KEY: "test",
+    CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+    CLOUDFLARE_API_TOKEN: "test",
+    OPENROUTER_API_KEY: "test",
+  });
+  const photo = { ...input, text: "", image: "/9j/AA==" };
+  const urls: string[] = [];
+  const testFetch = t.mock.method(
+    globalThis,
+    "fetch",
+    async (url: string, options: RequestInit) => {
+      urls.push(new URL(url).hostname);
+      if (url.includes("googleapis")) return Response.json({}, { status: 429 });
+      const payload = JSON.parse(String(options.body));
+      assert.equal(
+        payload.messages[1].content[1].image_url.url,
+        "data:image/jpeg;base64," + photo.image,
+      );
+      if (url.includes("cloudflare")) return Response.json({}, { status: 503 });
+      return Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                ...example,
+                sourceText: letters,
+                unreadable: false,
+              }),
+            },
+          },
+        ],
+      });
+    },
+  );
+  const res = await adapt(request(photo));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("x-anyq-provider"), "openrouter");
+  assert.deepEqual(urls, [
+    "generativelanguage.googleapis.com",
+    "api.cloudflare.com",
+    "openrouter.ai",
+  ]);
+  testFetch.mock.mockImplementation(async (url: string) =>
+    Response.json(
+      {},
+      { status: String(url).includes("cloudflare") ? 503 : 429 },
+    ),
+  );
+  const mixed = await adapt(request(photo));
+  assert.equal(mixed.status, 503);
+  assert.equal((await mixed.json()).error, "upstream");
 });

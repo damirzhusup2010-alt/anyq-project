@@ -13,6 +13,7 @@ import {
 type Code =
   | "configuration"
   | "invalid_input"
+  | "provider_busy"
   | "quota"
   | "upstream"
   | "timeout"
@@ -82,17 +83,28 @@ function httpFailure(
     /API key not valid/i.test(details.error?.message ?? "")
   )
     return new AdaptFailure("configuration", 503, "never", 0, status);
+  if (
+    status === 400 &&
+    /unsupported (?:model|parameter)|model.*(?:not found|not supported)|response_format.*not supported/i.test(
+      details.error?.message ?? "",
+    )
+  )
+    return new AdaptFailure("configuration", 503, "model", 0, status);
   if (status === 404)
     return new AdaptFailure("configuration", 503, "model", 0, status);
   if (status === 429) {
     const seconds =
       Number(retryAfter || 0) ||
       parseFloat(reasons.find((d) => d.retryDelay)?.retryDelay ?? "0");
-    const daily = reasons.some((d) =>
-      d.violations?.some((v) => /perday/i.test(v.quotaId ?? "")),
-    );
+    const daily =
+      /per[ _-]?day|daily (?:quota|limit)|daily.*exhausted/i.test(
+        details.error?.message ?? "",
+      ) ||
+      reasons.some((d) =>
+        d.violations?.some((v) => /perday/i.test(v.quotaId ?? "")),
+      );
     return new AdaptFailure(
-      "quota",
+      daily ? "quota" : "provider_busy",
       429,
       daily || seconds > 5 ? "model" : "temporary",
       Math.max(0, seconds * 1000) || 0,
@@ -145,14 +157,14 @@ export async function generateWorksheet(
       pending.push({ provider, model });
   };
   if (key) add("gemini", primary);
-  if (process.env.OPENROUTER_API_KEY?.trim())
-    add("openrouter", canChat ? routerModel : "meta/muse-ember-1.1:free");
   if (
     canChat &&
     process.env.CLOUDFLARE_API_TOKEN?.trim() &&
     process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
   )
     add("cloudflare", cloudModel);
+  if (process.env.OPENROUTER_API_KEY?.trim())
+    add("openrouter", canChat ? routerModel : "meta/muse-ember-1.1:free");
   if (canChat && process.env.OPENROUTER_API_KEY?.trim())
     add("openrouter", "google/gemma-4-26b-a4b-it:free");
   if (key) {
@@ -186,6 +198,7 @@ export async function generateWorksheet(
       thinkingConfig: { thinkingLevel: "LOW" },
     },
   });
+  const failures: AdaptFailure[] = [];
   let attempts = 0;
   while (pending.length) {
     signal.throwIfAborted();
@@ -196,13 +209,15 @@ export async function generateWorksheet(
     const timeout = AbortSignal.timeout(
       Math.min(
         remaining,
-        provider === "openrouter"
-          ? 42000
-          : model === backup
-            ? 28000
-            : kind === "text"
-              ? 22000
-              : 30000,
+        provider === "cloudflare"
+          ? 52000
+          : provider === "openrouter"
+            ? 42000
+            : model === backup
+              ? 28000
+              : kind === "text"
+                ? 22000
+                : 30000,
       ),
     );
     attempts++;
@@ -250,7 +265,7 @@ export async function generateWorksheet(
       }
       const data = await res.json();
       if (data.error)
-        throw httpFailure(Number(data.error.code) || 503, {}, null);
+        throw httpFailure(Number(data.error.code) || 503, data, null);
       const chat = data.choices?.[0] ?? data.result?.choices?.[0];
       const candidate = data.candidates?.[0];
       if (
@@ -261,9 +276,13 @@ export async function generateWorksheet(
         )
       )
         throw new AdaptFailure("blocked", 422);
+      const chatContent = chat?.message?.content ?? data.result?.response;
       const json =
         provider !== "gemini"
-          ? String(chat?.message?.content ?? data.result?.response ?? "")
+          ? (typeof chatContent === "string"
+              ? chatContent
+              : JSON.stringify(chatContent ?? {})
+            )
               .trim()
               .replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, "")
           : candidate?.content?.parts
@@ -391,6 +410,7 @@ export async function generateWorksheet(
           ms: Date.now() - started,
         }),
       );
+      failures.push(failure);
       if (failure.code === "configuration" && failure.retry === "never") {
         for (let i = pending.length - 1; i >= 0; i--)
           if (pending[i].provider === provider) pending.splice(i, 1);
@@ -404,11 +424,17 @@ export async function generateWorksheet(
         pending.length > 1
       )
         pending.shift();
-      if (!pending.length) throw failure;
+      if (!pending.length) {
+        if (failure.status !== 429 || failures.every((f) => f.code === "quota"))
+          throw failure;
+        if (failures.every((f) => f.status === 429))
+          throw new AdaptFailure("provider_busy", 429);
+        throw new AdaptFailure("upstream", 503);
+      }
       const backoff =
         Math.min(3500, 800 * 2 ** (attempts - 1)) + Math.random() * 400;
       const pause =
-        pending[0]?.model === model ? Math.max(failure.wait, backoff) : backoff;
+        pending[0]?.model === model ? Math.max(failure.wait, backoff) : 0;
       if (pause >= deadline - Date.now()) throw failure;
       await delay(pause, undefined, { signal });
     }

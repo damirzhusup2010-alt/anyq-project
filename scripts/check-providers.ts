@@ -4,13 +4,15 @@ import { generateWorksheet } from "../lib/geminiAdapt.ts";
 import type { Provider } from "../lib/chatVision.ts";
 import { readFile } from "node:fs/promises";
 import { put, get, del } from "@vercel/blob";
-if (process.env.ANYQ_TEST_PROVIDERS === "1") {
+const scope = process.env.ANYQ_TEST_PROVIDERS;
+if (scope === "1" || scope === "cloudflare") {
   const image = (
     await readFile(new URL("./fixture.jpg", import.meta.url))
   ).toString("base64");
   await Promise.all(
-    (["gemini", "openrouter", "cloudflare"] as Provider[]).map(
-      async (provider) => {
+    (["gemini", "openrouter", "cloudflare"] as Provider[])
+      .filter((p) => scope === "1" || p === "cloudflare")
+      .map(async (provider) => {
         const start = Date.now();
         if (provider === "cloudflare")
           console.log(
@@ -52,58 +54,59 @@ if (process.env.ANYQ_TEST_PROVIDERS === "1") {
             Date.now() - start,
           );
         }
-      },
-    ),
+      }),
   );
-  try {
-    const r = await generateWorksheet(
-      process.env.GEMINI_API_KEY || "",
-      adaptPrompt,
-      [
-        {
-          text: JSON.stringify({
-            text: "Сложи 37 и 24. Объясни решение.",
-            barrier: "multistep",
-            uiLang: "ru",
-          }),
-        },
-      ],
-      "text",
-      "benchmark-failover",
-      AbortSignal.timeout(120000),
-      { text: "Сложи 37 и 24." },
-      undefined,
-      "cloudflare",
-    );
-    console.log("ANYQ_BENCH failover", r.provider, r.model, r.attempts);
-  } catch (e) {
-    console.log(
-      "ANYQ_BENCH failover failed",
-      e instanceof Error ? e.message : "unknown",
-    );
-  }
-  const path = "health/" + crypto.randomUUID() + ".txt";
-  try {
-    await put(path, "anyq-blob-check", {
-      access: "private",
-      addRandomSuffix: false,
-    });
+  if (scope === "1") {
     try {
-      const res = await get(path, { access: "private", useCache: false });
-      console.log(
-        "ANYQ_BENCH blob",
-        res?.statusCode === 200 &&
-          (await new Response(res.stream).text()) === "anyq-blob-check"
-          ? "read_write_ok"
-          : "failed",
+      const r = await generateWorksheet(
+        process.env.GEMINI_API_KEY || "",
+        adaptPrompt,
+        [
+          {
+            text: JSON.stringify({
+              text: "Сложи 37 и 24. Объясни решение.",
+              barrier: "multistep",
+              uiLang: "ru",
+            }),
+          },
+        ],
+        "text",
+        "benchmark-failover",
+        AbortSignal.timeout(120000),
+        { text: "Сложи 37 и 24." },
+        undefined,
+        "cloudflare",
       );
-    } finally {
-      await del(path);
+      console.log("ANYQ_BENCH failover", r.provider, r.model, r.attempts);
+    } catch (e) {
+      console.log(
+        "ANYQ_BENCH failover failed",
+        e instanceof Error ? e.message : "unknown",
+      );
     }
-  } catch (e) {
-    console.log(
-      "ANYQ_BENCH blob failed",
-      e instanceof Error ? e.name : "unknown",
-    );
+    const path = "health/" + crypto.randomUUID() + ".txt";
+    try {
+      await put(path, "anyq-blob-check", {
+        access: "private",
+        addRandomSuffix: false,
+      });
+      try {
+        const res = await get(path, { access: "private", useCache: false });
+        console.log(
+          "ANYQ_BENCH blob",
+          res?.statusCode === 200 &&
+            (await new Response(res.stream).text()) === "anyq-blob-check"
+            ? "read_write_ok"
+            : "failed",
+        );
+      } finally {
+        await del(path);
+      }
+    } catch (e) {
+      console.log(
+        "ANYQ_BENCH blob failed",
+        e instanceof Error ? e.name : "unknown",
+      );
+    }
   }
 }
