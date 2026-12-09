@@ -116,7 +116,7 @@ export default function Studio() {
         body,
         signal: AbortSignal.any([
           controller.signal,
-          AbortSignal.timeout(55000),
+          AbortSignal.timeout(160_000),
         ]),
       });
       if (!res.ok && photo) {
@@ -128,7 +128,13 @@ export default function Studio() {
       }
       if (!res.ok) throw new Error();
       result = await res.json();
-    } catch {
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (photo) {
+        setMessage(error instanceof Error && error.name === "TimeoutError" ? "timeout" : "upstream");
+        setBusy(false);
+        return;
+      }
       result = {
         mode: "offline_fallback",
         card: fallbackAdapt(next),

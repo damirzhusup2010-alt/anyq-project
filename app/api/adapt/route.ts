@@ -7,7 +7,7 @@ import {
   type Input,
 } from "../../../lib/types.ts";
 
-export const maxDuration = 60;
+export const maxDuration = 150;
 const schema = JSON.stringify(z.toJSONSchema(worksheetSchema));
 export async function POST(request: Request) {
   const parsed = adaptRequestSchema.safeParse(
@@ -92,7 +92,7 @@ export async function POST(request: Request) {
       method: "POST",
       headers,
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(50000),
+      signal: AbortSignal.timeout(135_000),
       cache: "no-store",
     });
     if (!response.ok) {
