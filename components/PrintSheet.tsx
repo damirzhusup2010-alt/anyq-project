@@ -1,7 +1,11 @@
+import { worksheetReading } from "../lib/worksheetReading";
+import { useWorksheetSpeech } from "./useWorksheetSpeech";
+import { sheetMeta } from "../lib/subjects";
 import { WorksheetVisuals } from "./WorksheetVisuals";
 import { QRCodeSVG } from "qrcode.react";
 import { useLayoutEffect, useRef } from "react";
 import {
+  Volume2, Loader2, Square,
   BookOpen,
   Pencil,
   Underline,
@@ -61,6 +65,7 @@ export function PrintSheet({
   localhost?: boolean;
 }) {
   const t = ui[card.lang];
+  const speech = useWorksheetSpeech(card.lang);
   return (
     <article lang={card.lang} className={"print-sheet " + card.profile}>
       <div className="sheethead">
@@ -85,6 +90,17 @@ export function PrintSheet({
             <figcaption>{t.qr}</figcaption>
           </figure>
         )}
+      </div>
+      {sheetMeta(card, card.lang) && <p>{sheetMeta(card, card.lang)}</p>}
+      <div className="reader-tools no-print">
+        <button onClick={() => speech.playing ? speech.stop() : speech.speak(worksheetReading(card, t.sheet))}>
+          {speech.loading ? <Loader2 className="speech-loader" size={16}/> : speech.playing ? <Square size={16}/> : <Volume2 size={16}/>}
+          {speech.playing ? t.stop : t.listen}
+        </button>
+        <label>{t.rate} <select value={speech.rate} onChange={e => { speech.stop(); speech.setRate(Number(e.target.value)); }}>
+          <option value={1}>1.0×</option><option value={0.8}>0.8×</option>
+        </select></label>
+        {speech.failed && <p role="status">{speech.missingKk ? t.noKk : t.noVoice}</p>}
       </div>
       {localhost && href && (
         <aside className="hostnote no-print">
@@ -123,6 +139,7 @@ export function PrintSheet({
                 {card.profile === "multistep" && (
                   <input type="checkbox" aria-label={t.check + " " + (i + 1)} />
                 )}
+                <button className="no-print" aria-label={t.speak + " " + (i+1)} onClick={() => speech.speak([step.text, step.hint || ""])}><Volume2 size={16}/></button>
                 <Editable
                   label={t.steps + " " + (i + 1)}
                   value={step.text}

@@ -12,6 +12,8 @@ export type Input = {
 };
 export type Step = { text: string; action: Action; hint?: string };
 export type Card = {
+  grade?: number;
+  subject?: string;
   adaptedTable?: z.infer<typeof tableSchema>;
   visualSupport?: z.infer<typeof visualSchema>;
   demoAudioUrl?: string;
@@ -65,13 +67,16 @@ export const adaptRequestSchema = z
       .max(3400000)
       .regex(/^\/9j\/[A-Za-z0-9+/]*={0,2}$/)
       .optional(),
+    pdf: z.string().max(3400000).regex(/^JVBERi0[A-Za-z0-9+/]*={0,2}$/).optional(),
     barrier: profileSchema,
     supportLevel: levelSchema,
     isSor: z.boolean(),
+    grade: z.number().int().min(1).max(11).optional(),
+    subject: z.string().trim().max(100).optional(),
     gradeGroup: z.enum(["2-4", "5-11"]),
     uiLang: languageSchema,
   })
-  .refine((v) => !!v.text || !!v.image);
+  .refine((v) => (!!v.text || !!v.image || !!v.pdf) && !(v.pdf && v.image));
 export const worksheetSchema = z.strictObject({
   sourceText: nonempty.optional(),
   adaptedTable: tableSchema.optional(),

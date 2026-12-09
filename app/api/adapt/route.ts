@@ -7,6 +7,7 @@ import {
   type Input,
 } from "../../../lib/types.ts";
 
+export const maxDuration = 60;
 const schema = JSON.stringify(z.toJSONSchema(worksheetSchema));
 export async function POST(request: Request) {
   const parsed = adaptRequestSchema.safeParse(
@@ -14,7 +15,7 @@ export async function POST(request: Request) {
   );
   if (!parsed.success)
     return Response.json({ error: "invalid_input" }, { status: 400 });
-  const { text, image, barrier, supportLevel, isSor, gradeGroup } = parsed.data;
+  const { text, image, pdf, barrier, supportLevel, isSor, gradeGroup } = parsed.data;
   const input: Input = {
     text,
     profile: barrier,
@@ -29,19 +30,26 @@ export async function POST(request: Request) {
   const local = () =>
     respond({
       mode: "offline_fallback",
-      card: fallbackAdapt(input),
+      card: { ...fallbackAdapt(input), grade: parsed.data.grade, subject: parsed.data.subject },
       ...(image ? { photoUnread: true } : {}),
     });
+  const attachment = pdf || image;
+  function failure(error: string, status: number) {
+    return attachment
+      ? Response.json({ error, photoUnread: true }, { status, headers: { "Cache-Control": "no-store" } })
+      : local();
+  }
   const key = process.env.GEMINI_API_KEY;
-  if (!key?.trim()) return local();
+  if (!key?.trim()) return failure("configuration", 503);
 
   const system = [
     "Адаптируй школьное задание. Весь ответ пиши на языке исходного текста: " +
-      (image ? "распознай язык по оригиналу" : lang) +
+      (attachment ? "распознай язык по оригиналу" : lang) +
       ".",
+    "Учитывай возраст указанного класса grade и терминологию предмета subject. Сохрани уровень сложности программы.",
     "Сохрани учебную цель, уровень класса, все исходные данные и критерии оценивания.",
     "Один шаг — одно конкретное действие. Убери двойные требования. В каждом предложении максимум 12 слов.",
-    "При наличии изображения в sourceText верни исходный текст задания и данные таблиц до адаптации. Сохрани Ә, Ғ, Қ, Ң, Ө, Ұ, Ү, Һ, І. Извлеки таблицу в adaptedTable. Для схемы или графика заполни visualSupport. Не придумывай нечитаемые данные.",
+    "При наличии файла в sourceText верни исходный текст задания и данные таблиц до адаптации. Сохрани Ә, Ғ, Қ, Ң, Ө, Ұ, Ү, Һ, І. Извлеки таблицу в adaptedTable. Для схемы или графика заполни visualSupport. Не придумывай нечитаемые данные.",
     "В adaptedText дай материал для выполнения задания. Инструкции вынеси в steps.",
     "decoding: упрости синтаксис и объясни термины. multistep: составь последовательность отдельных действий.",
     "fatigue: сократи объём и покажи первый шаг. low_vision: убери визуальный шум.",
@@ -55,6 +63,8 @@ export async function POST(request: Request) {
     supportLevel,
     isSor,
     gradeGroup,
+    grade: parsed.data.grade,
+    subject: parsed.data.subject,
   });
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
   const url =
@@ -69,8 +79,8 @@ export async function POST(request: Request) {
         role: "user",
         parts: [
           { text: user },
-          ...(image
-            ? [{ inlineData: { mimeType: "image/jpeg", data: image } }]
+          ...(attachment
+            ? [{ inlineData: { mimeType: pdf ? "application/pdf" : "image/jpeg", data: attachment } }]
             : []),
         ],
       },
@@ -82,18 +92,22 @@ export async function POST(request: Request) {
       method: "POST",
       headers,
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(50000),
       cache: "no-store",
     });
-    if (!response.ok) return local();
+    if (!response.ok) {
+      if ([400, 401, 403, 404].includes(response.status)) return failure("configuration", 502);
+      if (response.status === 429) return failure("quota", 429);
+      return failure("upstream", 502);
+    }
     const data = await response.json();
     const json = data.candidates[0].content.parts
       .filter((p: { thought?: boolean }) => !p.thought)
       .map((p: { text?: string }) => p.text)
       .join("");
     const w = worksheetSchema.parse(JSON.parse(json));
-    if (image && !w.sourceText) return local();
-    const original = [text, image ? w.sourceText : ""]
+    if (attachment && !w.sourceText) return failure("unread", 422);
+    const original = [text, attachment ? w.sourceText : ""]
       .filter(Boolean)
       .join("\n");
     const base = fallbackAdapt({ ...input, text: original });
@@ -102,6 +116,8 @@ export async function POST(request: Request) {
       sourceText: original,
       card: {
         ...base,
+        grade: parsed.data.grade,
+        subject: parsed.data.subject,
         title: w.title,
         adaptedTable: w.adaptedTable,
         visualSupport: w.visualSupport,
@@ -122,7 +138,8 @@ export async function POST(request: Request) {
             : base.descriptors,
       },
     });
-  } catch {
-    return local();
+  } catch (err) {
+    return err instanceof Error && err.name === "TimeoutError"
+      ? failure("timeout", 504) : failure("unread", 502);
   }
 }

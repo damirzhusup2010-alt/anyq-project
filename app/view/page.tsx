@@ -6,9 +6,12 @@ import {
   ChevronRight,
   Focus,
   Settings2,
+  Loader2,
   Volume2,
   Square,
 } from "lucide-react";
+import { worksheetReading } from "../../lib/worksheetReading";
+import { sheetMeta } from "../../lib/subjects";
 import { WorksheetVisuals } from "../../components/WorksheetVisuals";
 import { useLanguage } from "../../components/Navbar";
 import { ui } from "../../lib/i18n";
@@ -31,22 +34,8 @@ function Reader({ card }: { card: Card }) {
   const [current, setCurrent] = useState(0);
   const [done, setDone] = useState(() => card.steps.map(() => false));
   const count = done.filter(Boolean).length;
-  const speech = useWorksheetSpeech(card.lang, card.demoAudioUrl);
-  const all = [
-    card.title || t.sheet,
-    card.learningGoal,
-    card.adaptedText,
-    card.adaptedTable?.title,
-    ...(card.adaptedTable?.headers ?? []),
-    ...(card.adaptedTable?.rows.map((row) => row.join(", ")) ?? []),
-    card.visualSupport?.description,
-    ...(card.visualSupport?.keyPoints ?? []),
-    ...card.steps.flatMap((s) => [s.text, s.hint]),
-    ...card.glossary.map((g) => g.term + ". " + g.meaning),
-    card.example,
-    card.template,
-    ...card.descriptors.map((d) => d.text + " " + d.points),
-  ].filter((s): s is string => !!s);
+  const speech = useWorksheetSpeech(card.lang);
+  const all = worksheetReading(card, t.sheet);
   function next() {
     const marked = done.map((v, i) => i === current || v);
     setDone(marked);
@@ -63,6 +52,7 @@ function Reader({ card }: { card: Card }) {
           ANYQ <span>{t.reader}</span>
         </div>
         <h1>{card.title || t.sheet}</h1>
+      {sheetMeta(card, card.lang) && <p>{sheetMeta(card, card.lang)}</p>}
         <label className="progress-label">
           {count === done.length ? t.finished : t.progress}
           <strong>
@@ -137,15 +127,15 @@ function Reader({ card }: { card: Card }) {
           </button>
           <button
             onClick={() =>
-              speech.playing ? speech.stop() : speech.speak(all, true)
+              speech.playing ? speech.stop() : speech.speak(all)
             }
           >
-            {speech.playing ? <Square /> : <Volume2 />}
+            {speech.loading ? <Loader2 className="speech-loader" /> : speech.playing ? <Square /> : <Volume2 />}
             {speech.playing ? t.stop : t.listen}
           </button>
         </div>
         {speech.failed ? (
-          <p role="status">{t.noVoice}</p>
+          <p role="status">{speech.missingKk ? t.noKk : t.noVoice}</p>
         ) : (
           speech.missingKk && <p className="voice-note">{t.noKk}</p>
         )}
@@ -263,7 +253,7 @@ export default function View() {
   useEffect(() => {
     const url = new URL(window.location.href);
     const d = url.searchParams.get("d");
-    const parsed = d ? decodeWorksheetFromUrl(d + url.hash.slice(1)) : null;
+    const parsed = decodeWorksheetFromUrl((d ?? "") + url.hash.slice(1));
     const language =
       parsed?.lang ?? (navigator.language.startsWith("kk") ? "kk" : "ru");
     document.documentElement.lang = language;

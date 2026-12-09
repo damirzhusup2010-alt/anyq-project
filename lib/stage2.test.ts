@@ -51,9 +51,8 @@ test("Сжатая ссылка переносит всю отредактиро
   card.descriptors = [{ text: "Сипаттау", points: 7 }];
   const check = () => {
     const url = new URL(worksheetHref(card, "https://example.test"));
-    const result = decodeWorksheetFromUrl(
-      url.searchParams.get("d")! + url.hash.slice(1),
-    );
+    assert.equal(url.search, "");
+    const result = decodeWorksheetFromUrl(url.hash.slice(1));
     assert.deepEqual(JSON.parse(JSON.stringify(result)), card);
     assert.ok(result?.adaptedText?.startsWith(letters));
     return url;

@@ -1054,3 +1054,10 @@ footer.wrap {
     display: table-header-group;
   }
 }
+
+.subject-fields { display: grid; grid-template-columns: minmax(5em, 1fr) minmax(0, 2fr); gap: .75rem; }
+.subject-fields label { display: grid; gap: .3rem; min-width: 0; }
+.subject-fields select, .subject-fields input { width: 100%; min-width: 0; }
+.subject-fields label:nth-child(3) { grid-column: 1 / -1; }
+@keyframes speech-spin { to { transform: rotate(360deg); } }
+.speech-loader { animation: speech-spin 1s linear infinite; }

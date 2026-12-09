@@ -4,16 +4,13 @@ import {
   ArrowRight,
   BookOpen,
   BookOpenText,
-  Calculator,
   Check,
   ClipboardList,
   ExternalLink,
-  Feather,
   FileText,
   Glasses,
   Globe2,
   Layers3,
-  Leaf,
   ListOrdered,
   PencilLine,
   Printer,
@@ -25,6 +22,7 @@ import {
 import { PhotoInput } from "../../components/PhotoInput";
 import { useLanguage } from "../../components/Navbar";
 import { analyze, cardText, fallbackAdapt } from "../../lib/analyzer";
+import { subjects } from "../../lib/subjects";
 import { demos } from "../../lib/demoData";
 import { ui } from "../../lib/i18n";
 import { worksheetHref } from "../../lib/shareUrl";
@@ -38,7 +36,7 @@ import type {
 import { MetricsComparison } from "../../components/MetricsComparison";
 import { PrintSheet } from "../../components/PrintSheet";
 const initial: Input = {
-  text: demos[0].text,
+  text: "",
   profile: "decoding",
   level: 1,
   sor: false,
@@ -50,18 +48,25 @@ const profiles = {
   fatigue: Timer,
   low_vision: Glasses,
 };
-const demoIcons = [Leaf, Calculator, Feather];
+
 export default function Studio() {
   const { lang } = useLanguage();
   const [photo, setPhoto] = useState(""),
     [printedPhoto, setPrintedPhoto] = useState(""),
     [include, setInclude] = useState(false),
-    [message, setMessage] = useState<"unread" | "tooLarge" | null>(null);
+    [message, setMessage] = useState<"unread" | "tooLarge" | "configuration" | "timeout" | "quota" | "upstream" | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const pdf = photo.startsWith("data:application/pdf;");
   const [original, setOriginal] = useState(initial.text);
   const [photoVersion, setPhotoVersion] = useState(0);
   const [input, setInput] = useState(initial);
   const [source, setSource] = useState(initial);
-  const [card, setCard] = useState(() => fallbackAdapt(initial));
+  const [grade, selectGrade] = useState("");
+  const [subject, selectSubject] = useState("");
+  const [custom, setCustom] = useState("");
+  const chosenSubject = (subject === "other" ? custom.trim() : subject) || undefined;
+  const [material, setCard] = useState(() => fallbackAdapt(initial));
+  const card = useMemo(() => ({ ...material, grade: Number(grade) || undefined, subject: chosenSubject }), [material, grade, chosenSubject]);
   const [mode, setMode] = useState<AdaptResult["mode"]>("offline_fallback");
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -94,9 +99,12 @@ export default function Studio() {
         barrier: next.profile,
         supportLevel: next.level,
         isSor: next.sor,
+        grade: Number(grade) || undefined,
+        subject: chosenSubject,
         gradeGroup: next.grade,
         uiLang: lang,
-        image: photo ? photo.split(",")[1] : undefined,
+        pdf: pdf ? photo.split(",")[1] : undefined,
+        image: !pdf && photo ? photo.split(",")[1] : undefined,
       });
       if (new Blob([body]).size >= 4000000) {
         setMessage("tooLarge");
@@ -109,9 +117,16 @@ export default function Studio() {
         body,
         signal: AbortSignal.any([
           controller.signal,
-          AbortSignal.timeout(18000),
+          AbortSignal.timeout(55000),
         ]),
       });
+      if (!res.ok && photo) {
+        const code = (await res.json().catch(() => ({}))).error;
+        if (controller.signal.aborted) return;
+        setMessage(code === "configuration" || code === "quota" || code === "timeout" || code === "unread" ? code : res.status === 413 ? "tooLarge" : "upstream");
+        setBusy(false);
+        return;
+      }
       if (!res.ok) throw new Error();
       result = await res.json();
     } catch {
@@ -124,10 +139,8 @@ export default function Studio() {
     if (controller.signal.aborted) return;
     if (result.photoUnread) {
       setMessage("unread");
-      if (!next.text.trim()) {
-        setBusy(false);
-        return;
-      }
+      setBusy(false);
+      return;
     }
     const demo = demos.find((d) => d.text === next.text);
     setCard({
@@ -142,7 +155,11 @@ export default function Studio() {
     setBusy(false);
   }
   function loadDemo(i: number) {
+    setPreparing(false);
     const d = demos[i];
+    selectGrade(String(d.grade));
+    selectSubject(d.names[0] in subjects ? d.names[0] : "other");
+    setCustom(d.names[0]);
     const next = {
       profile: d.profile,
       level: d.level,
@@ -215,27 +232,6 @@ export default function Studio() {
                 <h2>{t.input}</h2>
               </div>
               <div className="formbody">
-                <h3 className="label">{t.demos}</h3>
-                <div className="demogrid">
-                  {demos.slice(0, 3).map((d, i) => {
-                    const Icon = demoIcons[i];
-                    return (
-                      <button
-                        key={i}
-                        onClick={() => loadDemo(i)}
-                        className={"demo demo" + i}
-                        aria-pressed={input.text === d.text}
-                      >
-                        <Icon size={19} />
-                        <strong>{d.names[lang === "ru" ? 0 : 1]}</strong>
-                        <small>
-                          {d.grade} {t.grade} · {d.lang === "ru" ? "RU" : "KK"}
-                          {d.sor ? " · " + (lang === "ru" ? "СОР" : "БЖБ") : ""}
-                        </small>
-                      </button>
-                    );
-                  })}
-                </div>
                 <label className="field">
                   <span>{t.text}</span>
                   <textarea
@@ -250,17 +246,19 @@ export default function Studio() {
                 <PhotoInput
                   key={photoVersion}
                   lang={lang}
+                  onPreparing={setPreparing}
+                  onText={(text) => setInput((v) => ({ ...v, text }))}
                   photo={photo}
                   onChange={(v) => {
                     active.current?.abort();
                     setBusy(false);
                     setPhoto(v);
                     setMessage(null);
-                    if (v && !photo && demos.some((d) => d.text === input.text))
-                      setInput({ ...input, text: "" });
+                    if (v) setInput((current) => demos.some((d) => d.text === current.text)
+                      ? { ...current, text: "" } : current);
                   }}
                 />
-                {(photo || printedPhoto) && (
+                {(photo.startsWith("data:image/") || printedPhoto.startsWith("data:image/")) && (
                   <label className="photocheck">
                     <input
                       type="checkbox"
@@ -270,6 +268,27 @@ export default function Studio() {
                     {t.includePhoto}
                   </label>
                 )}
+                <div className="subject-fields">
+                  <label>{lang === "kk" ? "Сынып" : "Класс"}
+                    <select value={grade} onChange={e => {
+                      selectGrade(e.target.value);
+                      if (e.target.value) setInput(v => ({ ...v, grade: Number(e.target.value) <= 4 ? "2-4" : "5-11" }));
+                    }}>
+                      <option value="">{lang === "kk" ? "Көрсетпеу" : "Не указывать"}</option>
+                      {Array.from({length:11}, (_, i) => <option key={i+1}>{i+1}</option>)}
+                    </select>
+                  </label>
+                  <label>{t.subject}
+                    <select value={subject} onChange={e => selectSubject(e.target.value)}>
+                      <option value="">{lang === "kk" ? "Көрсетпеу" : "Не указывать"}</option>
+                      {Object.entries(subjects).map(([ru, kk]) => <option key={ru} value={ru}>{lang === "kk" ? kk : ru}</option>)}
+                      <option value="other">{lang === "kk" ? "Басқа пән" : "Другой предмет"}</option>
+                    </select>
+                  </label>
+                  {subject === "other" && <label>{lang === "kk" ? "Пән атауы" : "Название предмета"}
+                    <input value={custom} maxLength={100} onChange={e => setCustom(e.target.value)} />
+                  </label>}
+                </div>
                 {input.sor && <p className="hint">{t.rubricHint}</p>}
               </div>
             </section>
@@ -324,7 +343,7 @@ export default function Studio() {
                     />
                     {t.mode}
                   </label>
-                  {input.sor && (
+                  {input.sor && !grade && (
                     <label>
                       {t.band}
                       <select
@@ -346,7 +365,7 @@ export default function Studio() {
                 )}
                 <button
                   className="primary"
-                  disabled={busy || (!input.text.trim() && !photo)}
+                  disabled={busy || preparing || (!input.text.trim() && !photo)}
                   onClick={() => adapt(input)}
                 >
                   {busy ? t.loading : t.adapt}
@@ -374,7 +393,7 @@ export default function Studio() {
                   {mode === "ai" ? t.ai : t.local}
                 </div>
                 <PrintSheet
-                  photo={include ? printedPhoto : undefined}
+                  photo={include && printedPhoto.startsWith("data:image/") ? printedPhoto : undefined}
                   localhost={
                     !!origin &&
                     ["localhost", "127.0.0.1"].includes(

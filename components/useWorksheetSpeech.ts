@@ -1,130 +1,137 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Language } from "../lib/types";
+import { speechChunks } from "../lib/speechText";
 
-export function useWorksheetSpeech(lang: Language, demoAudioUrl?: string) {
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [playing, setPlaying] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [rate, setRate] = useState(1);
-  const active = useRef<AbortController | null>(null);
+// Start the same media element during the click gesture, before the network wait.
+const silence = "data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==";
+
+function playback(signal: AbortSignal, start: (done: () => void, fail: () => void) => void) {
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const finish = (ok: boolean) => {
+      signal.removeEventListener("abort", fail);
+      if (ok) resolve(); else reject(new Error("playback"));
+    };
+    const fail = () => finish(false);
+    signal.addEventListener("abort", fail, { once: true });
+    start(() => finish(true), fail);
+  });
+}
+
+export function useWorksheetSpeech(lang: Language) {
+  const cache = useRef(new Map<string,string>());
   const audio = useRef<HTMLAudioElement | null>(null);
-  const [recording, setRecording] = useState("");
-  useEffect(() => {
-    setRecording("");
-    if (!demoAudioUrl || !/^\/audio\/[a-z0-9_-]+\.mp3$/i.test(demoAudioUrl))
-      return;
-    const ctl = new AbortController();
-    fetch(demoAudioUrl, { method: "HEAD", signal: ctl.signal })
-      .then((r) => {
-        if (
-          !ctl.signal.aborted &&
-          r.ok &&
-          r.headers.get("content-type")?.startsWith("audio/")
-        )
-          setRecording(demoAudioUrl);
-      })
-      .catch(() => {});
-    return () => ctl.abort();
-  }, [demoAudioUrl]);
+  const voices = useRef<SpeechSynthesisVoice[]>([]);
+  const active = useRef<AbortController | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [missingKk, setMissingKk] = useState(false);
+  const [rate, setRate] = useState(1);
   const stop = useCallback(() => {
     active.current?.abort();
     active.current = null;
-    window.speechSynthesis?.cancel();
     audio.current?.pause();
-    audio.current = null;
+    window.speechSynthesis?.cancel();
     setPlaying(false);
+    setLoading(false);
   }, []);
   useEffect(() => {
     const synth = window.speechSynthesis;
-    const update = () => {
-      setVoices(synth?.getVoices() ?? []);
-      setLoaded(true);
-    };
+    const update = () => { voices.current = synth?.getVoices() ?? []; };
     update();
     synth?.addEventListener("voiceschanged", update);
+    const clips = cache.current;
     return () => {
-      synth?.removeEventListener("voiceschanged", update);
       stop();
+      synth?.removeEventListener("voiceschanged", update);
+      for (const url of clips.values()) URL.revokeObjectURL(url);
+      clips.clear();
     };
-  }, [stop, lang]);
-  const locale = lang === "kk" ? "kk-KZ" : "ru-RU";
-  const voice =
-    voices.find((v) => v.lang.toLowerCase() === locale.toLowerCase()) ??
-    voices.find((v) => v.lang.toLowerCase().split(/[-_]/)[0] === lang);
-  async function speak(lines: string[], whole = false) {
+  }, [lang, stop]);
+
+  async function speak(lines: string[]) {
     stop();
-    setFailed(false);
     setPlaying(true);
+    setFailed(false);
+    setMissingKk(false);
     const controller = new AbortController();
     active.current = controller;
     const signal = controller.signal;
-    // Small utterances avoid platform limits and allow cancellation between steps.
-    const chunks = lines
-      .flatMap(
-        (line) => line.match(/[\s\S]{1,180}(?:\s|$)|[\s\S]{1,180}/gu) ?? [],
-      )
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const player = audio.current ??= new Audio();
+    player.onended = null;
+    player.onerror = null;
+    player.src = silence;
+    void player.play().catch(() => {});
+    let browserOnly = false;
     try {
-      if (whole && recording) {
-        const player = new Audio(recording);
-        audio.current = player;
-        player.playbackRate = rate;
-        try {
-          await new Promise<void>((resolve, reject) => {
-            signal.addEventListener("abort", () => reject(new Error()), {
-              once: true,
-            });
-            player.onended = () => resolve();
-            player.onerror = () => reject(new Error());
-            player.play().catch(reject);
-          });
-          return;
-        } catch {
-          signal.throwIfAborted();
-          setRecording("");
-        }
-      }
-      for (const text of chunks) {
+      for (const text of speechChunks(lines)) {
         signal.throwIfAborted();
-        if (window.speechSynthesis && (voice || lang === "ru")) {
-          await new Promise<void>((resolve, reject) => {
-            const u = new SpeechSynthesisUtterance(text);
+        const key = lang + ":" + text;
+        if (!browserOnly || cache.current.has(key)) {
+          try {
+            let url = cache.current.get(key);
+            if (!url) {
+              setLoading(true);
+              const res = await fetch("/api/tts", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                signal: AbortSignal.any([signal, AbortSignal.timeout(55000)]),
+                body: JSON.stringify({ text, lang, rate }),
+              });
+              if (!res.ok || !res.headers.get("Content-Type")?.startsWith("audio/")) throw Error();
+              const blob = await res.blob();
+              signal.throwIfAborted();
+              url = URL.createObjectURL(blob);
+              cache.current.set(key, url);
+            }
+            setLoading(false);
+            player.src = url;
+            player.playbackRate = rate;
+            await playback(signal, (done, fail) => {
+              player.onended = done;
+              player.onerror = fail;
+              player.play().catch(fail);
+            });
+            continue;
+          } catch {
+            signal.throwIfAborted();
+            browserOnly = true;
+            setLoading(false);
+          }
+        }
+        await new Promise(resolve => setTimeout(resolve, 60));
+        signal.throwIfAborted();
+        const synth = window.speechSynthesis;
+        const locale = lang === "kk" ? "kk-KZ" : "ru-RU";
+        const list = synth?.getVoices() ?? voices.current;
+        const voice = list.find(v => v.lang.toLowerCase() === locale.toLowerCase()) ??
+          list.find(v => v.lang.toLowerCase().split(/[-_]/)[0] === lang);
+        if (lang === "kk" && !voice) { setMissingKk(true); throw Error(); }
+        if (!synth) throw Error();
+        for (const part of speechChunks([text], 180)) {
+          await playback(signal, (done, fail) => {
+            const u = new SpeechSynthesisUtterance(part);
             u.lang = locale;
             u.voice = voice ?? null;
             u.rate = rate;
-            const abort = () => reject(new Error());
-            signal.addEventListener("abort", abort, { once: true });
-            u.onend = () => {
-              signal.removeEventListener("abort", abort);
-              resolve();
-            };
-            u.onerror = () => {
-              signal.removeEventListener("abort", abort);
-              reject(new Error());
-            };
-            window.speechSynthesis.speak(u);
+            u.onend = done;
+            u.onerror = fail;
+            synth.speak(u);
           });
-        } else throw new Error();
+        }
       }
     } catch {
       if (!signal.aborted) setFailed(true);
     } finally {
       if (active.current === controller) {
+        player.onended = null;
+        player.onerror = null;
         active.current = null;
+        setLoading(false);
         setPlaying(false);
       }
     }
   }
-  return {
-    rate,
-    setRate,
-    playing,
-    failed,
-    missingKk: loaded && lang === "kk" && !voice && !recording,
-    speak,
-    stop,
-  };
+  return { playing, loading, failed, missingKk, rate, setRate, speak, stop };
 }

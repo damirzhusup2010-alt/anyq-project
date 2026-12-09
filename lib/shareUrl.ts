@@ -32,6 +32,8 @@ const step = z.union([
   ]),
 ]);
 const packed = z.object({
+  c: z.number().int().min(1).max(11).optional(),
+  j: z.string().max(100).optional(),
   u: tableSchema.optional(),
   v: visualSchema.optional(),
   m: audioPath.optional(),
@@ -50,6 +52,8 @@ const packed = z.object({
 export function encodeWorksheetToUrl(card: Card): string {
   return LZString.compressToEncodedURIComponent(
     JSON.stringify({
+      c: card.grade,
+      j: card.subject,
       u: card.adaptedTable,
       v: card.visualSupport,
       m: card.demoAudioUrl,
@@ -81,6 +85,8 @@ export function decodeWorksheetFromUrl(encoded: string | null): Card | null {
     const json = LZString.decompressFromEncodedURIComponent(encoded);
     const w = packed.parse(JSON.parse(json));
     return {
+      grade: w.c,
+      subject: w.j,
       adaptedTable: w.u,
       visualSupport: w.v,
       demoAudioUrl: w.m,
@@ -100,11 +106,10 @@ export function decodeWorksheetFromUrl(encoded: string | null): Card | null {
     return null;
   }
 }
-// Move excess payload into the fragment to stay below web-server request-line limits.
+// Fragments stay in the browser and are omitted from HTTP access logs.
 export function worksheetHref(card: Card, origin: string) {
   const encoded = encodeWorksheetToUrl(card);
   const url = new URL("/view", origin);
-  url.searchParams.set("d", encoded.slice(0, 2500));
-  if (encoded.length > 2500) url.hash = encoded.slice(2500);
+  url.hash = encoded;
   return url.href;
 }
