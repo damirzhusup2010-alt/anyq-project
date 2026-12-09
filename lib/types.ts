@@ -81,6 +81,8 @@ export const adaptRequestSchema = z
   })
   .refine((v) => (!!v.text || !!v.image || !!v.pdf) && !(v.pdf && v.image));
 export const worksheetSchema = z.strictObject({
+  lang: languageSchema.optional(),
+  template: nonempty.optional(),
   exercises: z.array(exerciseSchema).max(24).optional(),
   sourceText: nonempty.optional(),
   adaptedTable: tableSchema.optional(),
@@ -111,8 +113,7 @@ export const worksheetSchema = z.strictObject({
     .optional(),
 });
 export type AdaptResult = {
-  mode: "ai" | "offline_fallback";
+  mode: "ai";
   card: Card;
   sourceText?: string;
-  photoUnread?: boolean;
 };

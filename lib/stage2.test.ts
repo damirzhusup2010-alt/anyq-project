@@ -23,6 +23,8 @@ const request = (value: unknown) =>
     body: JSON.stringify(value),
   });
 const example = {
+  lang: "kk",
+  exercises: [{ kind: "number", prompt: "Санын есепте." }],
   title: "Суреттер",
   learningGoal: "Санау",
   adaptedText: letters,
@@ -66,71 +68,64 @@ test("Сжатая ссылка переносит всю отредактиро
   for (const invalid of [null, "", "broken", "?"])
     assert.equal(decodeWorksheetFromUrl(invalid), null);
 });
-test("Маршрут адаптации: Gemini, офлайн, 429, таймаут и некорректный ответ", async (t) => {
-  const original = { ...process.env };
+test("Адаптация сообщает об ошибках и повторяет только допустимые запросы", async (t) => {
+  const previous = { ...process.env };
   t.after(() => {
-    process.env = original;
+    process.env = previous;
   });
   delete process.env.GEMINI_API_KEY;
-  const call = async () => {
-    const res = await adapt(request(input));
-    assert.equal(res.status, 200);
-    return res.json();
-  };
-  const fallback = await call();
-  assert.equal(fallback.mode, "offline_fallback");
-  assert.deepEqual(
-    fallback.card,
-    fallbackAdapt({
-      text: letters,
-      profile: "decoding",
-      level: 2,
-      sor: true,
-      grade: "5-11",
-    }),
-  );
-
-  const mocked = t.mock.method(
+  const call = () => adapt(request(input));
+  assert.equal((await call()).status, 503);
+  process.env.GEMINI_API_KEY = "test";
+  process.env.GEMINI_MODEL = "primary";
+  process.env.GEMINI_FALLBACK_MODEL = "backup";
+  const urls: string[] = [];
+  let statuses: number[] = [];
+  const fetchMock = t.mock.method(
     globalThis,
     "fetch",
     async (url: string, options: RequestInit) => {
-      const body = JSON.parse(options.body as string);
-      {
-        assert.match(url, /generativelanguage.googleapis.com/);
-        assert.equal(
-          body.generationConfig.responseMimeType,
-          "application/json",
-        );
-        return Response.json({
-          candidates: [
-            { content: { parts: [{ text: JSON.stringify(example) }] } },
-          ],
-        });
-      }
+      urls.push(url);
+      const status = statuses.shift() ?? 200;
+      if (status !== 200)
+        return Response.json({ error: { status: "failure" } }, { status });
+      assert.ok(
+        JSON.parse(String(options.body)).generationConfig.responseJsonSchema
+          .properties.steps,
+      );
+      return Response.json({
+        candidates: [
+          { content: { parts: [{ text: JSON.stringify(example) }] } },
+        ],
+      });
     },
   );
-  process.env.GEMINI_API_KEY = "test";
-  {
-    const result = await call();
-    assert.equal(result.mode, "ai");
-    assert.equal(result.card.lang, "kk");
-    assert.equal(result.card.steps[0].hint, example.steps[0].hint);
-    assert.equal(result.card.descriptors[0].points, 8);
+  for (const status of [400, 401, 403]) {
+    urls.length = 0;
+    statuses = [status];
+    const res = await call();
+    assert.equal(res.status, status === 400 ? 400 : 503);
+    assert.equal(urls.length, 1);
+    assert.ok(!(await res.json()).card);
   }
-  for (const res of [
-    new Response(null, { status: 429 }),
-    Response.json({
-      candidates: [{ content: { parts: [{ text: "broken" }] } }],
-    }),
+  for (const status of [404, 429, 503]) {
+    urls.length = 0;
+    statuses = status === 404 ? [404, 200] : [status, status, 200];
+    const res = await call();
+    assert.equal(res.status, 200);
+    assert.match(urls.at(-1)!, /backup:generateContent/);
+    assert.equal((await res.json()).card.descriptors[0].points, 8);
+  }
+  statuses = [429, 429, 429, 429];
+  assert.equal((await call()).status, 429);
+  fetchMock.mock.mockImplementation(async () =>
     Response.json({ candidates: [{ content: { parts: [{ text: "{}" }] } }] }),
-  ]) {
-    mocked.mock.mockImplementation(async () => res);
-    assert.deepEqual(await call(), fallback);
-  }
-  mocked.mock.mockImplementation(async () => {
-    throw new DOMException("timeout", "TimeoutError");
+  );
+  assert.equal((await (await call()).json()).error, "invalid_output");
+  fetchMock.mock.mockImplementation(async () => {
+    throw new DOMException("time", "TimeoutError");
   });
-  assert.deepEqual(await call(), fallback);
+  assert.equal((await call()).status, 504);
   assert.equal((await adapt(request({}))).status, 400);
 });
 
@@ -143,7 +138,10 @@ test("Фото без текста: оригинал, таблица и схем
   const image = "/9j/AA==",
     photo = { ...input, text: "", image };
   delete process.env.GEMINI_API_KEY;
-  assert.equal((await (await adapt(request(photo))).json()).photoUnread, true);
+  assert.equal(
+    (await (await adapt(request(photo))).json()).error,
+    "configuration",
+  );
   process.env.GEMINI_API_KEY = "test";
   const w = {
     ...example,
@@ -173,4 +171,41 @@ test("Фото без текста: оригинал, таблица и схем
   assert.deepEqual(shared?.adaptedTable, w.adaptedTable);
   assert.deepEqual(shared?.visualSupport, w.visualSupport);
   assert.ok(!JSON.stringify(shared).includes(image));
+});
+
+test("Неполный лист с потерей числа повторяется до выдачи результата", async (t) => {
+  const old = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY = "test";
+  t.after(() => {
+    if (old === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = old;
+  });
+  let calls = 0;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: string, options: RequestInit) => {
+      const schema = JSON.parse(String(options.body)).generationConfig
+        .responseJsonSchema;
+      assert.ok(schema.required.includes("exercises"));
+      assert.deepEqual(schema.properties.exercises.items.properties.kind.enum, [
+        "number",
+      ]);
+      calls++;
+      const worksheet = {
+        ...example,
+        adaptedText: calls === 1 ? "17" : "17 и 9",
+      };
+      return Response.json({
+        candidates: [
+          { content: { parts: [{ text: JSON.stringify(worksheet) }] } },
+        ],
+      });
+    },
+  );
+  const res = await adapt(
+    request({ ...input, text: "Сравни 17 и 9.", exerciseKind: "number" }),
+  );
+  assert.equal(res.status, 200);
+  assert.equal(calls, 2);
 });

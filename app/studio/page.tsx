@@ -32,7 +32,7 @@ import type {
   AdaptResult,
   Grade,
   Input,
-  Language,
+  Card,
   Profile,
 } from "../../lib/types";
 import { MetricsComparison } from "../../components/MetricsComparison";
@@ -44,6 +44,13 @@ const initial: Input = {
   sor: false,
   grade: "5-11",
 };
+const serverIssues = ["unread", "configuration", "timeout", "quota", "upstream", "invalid_input", "invalid_output", "blocked"] as const;
+type AdaptIssue = typeof serverIssues[number] | "tooLarge" | "network";
+function readIssue(code:unknown, status:number):AdaptIssue {
+  if (status === 413) return "tooLarge";
+  if (status === 504) return "timeout";
+  return serverIssues.find(issue => issue === code) ?? "upstream";
+}
 const profiles = {
   decoding: BookOpenText,
   multistep: ListOrdered,
@@ -56,7 +63,7 @@ export default function Studio() {
   const [photo, setPhoto] = useState(""),
     [printedPhoto, setPrintedPhoto] = useState(""),
     [include, setInclude] = useState(false),
-    [message, setMessage] = useState<"unread" | "tooLarge" | "configuration" | "timeout" | "quota" | "upstream" | null>(null);
+    [message, setMessage] = useState<AdaptIssue | null>(null);
   const [preparing, setPreparing] = useState(false);
   const pdf = photo.startsWith("data:application/pdf;");
   const [original, setOriginal] = useState(initial.text);
@@ -67,7 +74,7 @@ export default function Studio() {
   const [subject, selectSubject] = useState("");
   const [custom, setCustom] = useState("");
   const chosenSubject = (subject === "other" ? custom.trim() : subject) || undefined;
-  const [material, setCard] = useState(() => fallbackAdapt(initial));
+  const [material, setCard] = useState<Card>({lang:"ru",profile:initial.profile,level:initial.level,steps:[],glossary:[],descriptors:[],example:"",template:""});
   const card = useMemo(() => ({ ...material, grade: Number(grade) || undefined, subject: chosenSubject }), [material, grade, chosenSubject]);
   const [exerciseKind,setExerciseKind]=useState<Kind | "">("");
   const [delivery,setDelivery]=useState("paper");
@@ -75,7 +82,8 @@ export default function Studio() {
   const published=publication?.source===card && publication.mode===delivery ? publication : undefined;
   const href=published?.url ?? "";
   const cx=classroom[lang];
-  const [mode, setMode] = useState<AdaptResult["mode"]>("offline_fallback");
+  const [completed,setCompleted]=useState(false);
+  const [reference,setReference]=useState("");
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
   const [origin, setOrigin] = useState("");
@@ -93,6 +101,13 @@ export default function Studio() {
     active.current = controller;
     setBusy(true);
     setMessage(null);
+    setCompleted(false);
+    setReference("");
+    let timedOut = false;
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 145_000);
     let result: AdaptResult;
     try {
       const body = JSON.stringify({
@@ -117,48 +132,33 @@ export default function Studio() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
-        signal: AbortSignal.any([
-          controller.signal,
-          AbortSignal.timeout(160_000),
-        ]),
+        signal: controller.signal,
       });
-      if (!res.ok && photo) {
-        const code = (await res.json().catch(() => ({}))).error;
-        if (controller.signal.aborted) return;
-        setMessage(code === "configuration" || code === "quota" || code === "timeout" || code === "unread" ? code : res.status === 413 ? "tooLarge" : "upstream");
-        setBusy(false);
-        return;
-      }
-      if (!res.ok) throw new Error();
-      result = await res.json();
-    } catch (error) {
       if (controller.signal.aborted) return;
-      if (photo) {
-        setMessage(error instanceof Error && error.name === "TimeoutError" ? "timeout" : "upstream");
-        setBusy(false);
+      setReference(res.headers.get("x-anyq-request-id")?.slice(0,8) ?? "");
+      const data = await res.json().catch(() => null);
+      if (controller.signal.aborted) {
+        if (timedOut && active.current === controller) setMessage("timeout");
         return;
       }
-      result = {
-        mode: "offline_fallback",
-        card: fallbackAdapt(next),
-        photoUnread: !!photo,
-      };
+      if (!res.ok || data?.mode !== "ai" || !data.card) {
+        setMessage(readIssue(data?.error, res.status));
+        return;
+      }
+      result = data;
+    } catch {
+      if (timedOut && active.current === controller) setMessage("timeout");
+      else if (!controller.signal.aborted) setMessage("network");
+      return;
+    } finally {
+      window.clearTimeout(timer);
+      if (active.current === controller) setBusy(false);
     }
     if (controller.signal.aborted) return;
-    if (result.photoUnread) {
-      setMessage("unread");
-      setBusy(false);
-      return;
-    }
-    const demo = demos.find((d) => d.text === next.text);
-    setCard({
-      ...result.card,
-      adaptedTable:
-        result.card.adaptedTable ?? (!photo ? demo?.adaptedTable : undefined),
-    });
+    setCard(result.card);
     setOriginal(result.sourceText ?? next.text);
     setPrintedPhoto(photo);
-    setMode(result.mode);
+    setCompleted(true);
     setSource(next);
     setBusy(false);
   }
@@ -190,7 +190,7 @@ export default function Studio() {
     setPrintedPhoto("");
     setOriginal(d.text);
     setMessage(null);
-    setMode("offline_fallback");
+    setCompleted(false);
   }
   const before = analyze(original, source.sor, source.grade);
   const after = analyze(
@@ -359,9 +359,10 @@ export default function Studio() {
                     </label>
                   )}
                 </div>
+                {busy && <p className="hint" role="status">{photo ? t.readingFile : t.loading} <button type="button" onClick={()=>{active.current?.abort();setBusy(false);}}>{t.cancelRequest}</button></p>}
                 {message && (
                   <p className="hint" role="status">
-                    {t[message]}
+                    {t[message]} {reference && <small>({reference})</small>}
                   </p>
                 )}
                 <button
@@ -369,7 +370,7 @@ export default function Studio() {
                   disabled={busy || preparing || (!input.text.trim() && !photo)}
                   onClick={() => adapt(input)}
                 >
-                  {busy ? t.loading : t.adapt}
+                  {busy ? (photo ? t.readingFile : t.loading) : t.adapt}
                   <ArrowRight size={18} />
                 </button>
               </div>
@@ -390,9 +391,7 @@ export default function Studio() {
                   <PencilLine size={15} />
                   {t.edit}
                 </p>
-                <div className="modebadge no-print" role="status">
-                  {mode === "ai" ? t.ai : t.local}
-                </div>
+                {completed && <div className="modebadge no-print" role="status">{t.ai}</div>}
                 <div className="no-print"><ExerciseEditor qs={card.exercises??[]} lang={lang} change={exercises=>setCard({...material,lang: material.steps.length ? material.lang : lang,exercises})}/></div>
                 <PrintSheet
                   photo={include && printedPhoto.startsWith("data:image/") ? printedPhoto : undefined}

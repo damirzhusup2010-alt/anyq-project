@@ -3,39 +3,80 @@ import { useRef, useState, useEffect } from "react";
 import { Camera, ImagePlus } from "lucide-react";
 import { ui } from "../lib/i18n";
 import type { Language } from "../lib/types";
+function dataUrl(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function compressPhoto(file: File) {
-  if (file.size > 32_000_000 || !(["image/jpeg", "image/png", "image/webp"].includes(file.type) || (!file.type && /\.(jpe?g|png|webp)$/i.test(file.name))))
+  const heic =
+    /image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
+  if (
+    !file.size ||
+    file.size > 32_000_000 ||
+    !(
+      heic ||
+      /^image\/(jpeg|png|webp)$/i.test(file.type) ||
+      /\.(jpe?g|png|webp)$/i.test(file.name)
+    )
+  )
     throw Error();
   const url = URL.createObjectURL(file);
+  let bitmap: ImageBitmap | undefined;
+  const canvas = document.createElement("canvas");
   try {
     const img = new Image();
     img.src = url;
-    await img.decode();
-    const scale = Math.min(
-      1,
-      2000 / Math.max(img.naturalHeight, img.naturalWidth),
-    );
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw Error();
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    for (const quality of [0.88, 0.75, 0.6]) {
-      const data = canvas.toDataURL("image/jpeg", quality);
-      if (data.startsWith("data:image/jpeg;base64,") && data.length <= 3400000) return data;
+    let source: HTMLImageElement | ImageBitmap = img;
+    try {
+      await img.decode();
+    } catch (err) {
+      if (!heic) throw err;
+      const { heicTo } = await import("heic-to/next");
+      bitmap = await heicTo({ blob: file, type: "bitmap" });
+      source = bitmap;
     }
+    const width = bitmap?.width ?? img.naturalWidth,
+      height = bitmap?.height ?? img.naturalHeight;
+    if (!width || !height) throw Error();
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw Error();
+    let edge = Math.min(3000, Math.max(width, height));
+    do {
+      const scale = edge / Math.max(width, height);
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+      for (const quality of [0.9, 0.8, 0.72]) {
+        const blob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, "image/jpeg", quality),
+        );
+        if (blob?.type === "image/jpeg" && blob.size <= 2_500_000)
+          return await dataUrl(blob);
+      }
+      edge = Math.floor(edge * 0.78);
+    } while (edge >= 800);
     throw Error();
   } finally {
+    canvas.width = canvas.height = 1;
+    bitmap?.close();
     URL.revokeObjectURL(url);
   }
 }
 export function PhotoInput({
   lang,
   photo,
-  onChange, onPreparing, onText,
+  onChange,
+  onPreparing,
+  onText,
 }: {
   lang: Language;
   photo: string;
@@ -63,20 +104,25 @@ export function PhotoInput({
     try {
       if (/\.txt$/i.test(file.name) || file.type === "text/plain") {
         if (file.size > 320000) throw Error();
-        const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
-        if (!text.trim() || text.length > 80000 || text.includes("\0")) throw Error();
-        if (id === generation.current) { onText(text); setState("idle"); }
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(
+          await file.arrayBuffer(),
+        );
+        if (!text.trim() || text.length > 80000 || text.includes("\0"))
+          throw Error();
+        if (id === generation.current) {
+          onText(text);
+          setState("idle");
+        }
         return;
       }
       let v: string;
       if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") {
-        if (file.size > 2500000 || await file.slice(0, 5).text() !== "%PDF-") throw Error();
-        v = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result).replace(/^data:[^;]*;/, "data:application/pdf;"));
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
+        if (file.size > 2500000 || (await file.slice(0, 5).text()) !== "%PDF-")
+          throw Error();
+        v = (await dataUrl(file)).replace(
+          /^data:[^;]*;/,
+          "data:application/pdf;",
+        );
       } else v = await compressPhoto(file);
       if (id === generation.current) {
         onChange(v);
@@ -91,7 +137,10 @@ export function PhotoInput({
   useEffect(() => {
     function paste(event: ClipboardEvent) {
       const file = event.clipboardData?.files[0];
-      if (file) { event.preventDefault(); void load(file); }
+      if (file) {
+        event.preventDefault();
+        void load(file);
+      }
     }
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
@@ -107,7 +156,9 @@ export function PhotoInput({
     >
       <strong>{t.photo}</strong>
       <p>{t.drop}</p>
-      {photo.startsWith("data:application/pdf;") && <p role="status">{t.pdfReady}</p>}
+      {photo.startsWith("data:application/pdf;") && (
+        <p role="status">{t.pdfReady}</p>
+      )}
       {photo.startsWith("data:image/") && <img src={photo} alt={t.photo} />}
       <div>
         <button onClick={() => picker.current?.click()}>
@@ -136,7 +187,11 @@ export function PhotoInput({
           hidden
           ref={r}
           type="file"
-          accept={i ? "image/jpeg,image/png,image/webp" : ".jpg,.jpeg,.png,.webp,.pdf,.txt,image/jpeg,image/png,image/webp"}
+          accept={
+            i
+              ? "image/*"
+              : ".jpg,.jpeg,.png,.webp,.heic,.heif,.pdf,.txt,image/heic,image/heif,image/jpeg,image/png,image/webp"
+          }
           capture={i === 1 ? "environment" : undefined}
           onChange={(e) => {
             load(e.target.files?.[0]);
