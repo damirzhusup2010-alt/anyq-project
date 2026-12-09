@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validExercise } from "../../../lib/exercises.ts";
 import { detectLanguage, fallbackAdapt } from "../../../lib/analyzer.ts";
 import {
   adaptRequestSchema,
@@ -51,6 +52,7 @@ export async function POST(request: Request) {
     "Один шаг — одно конкретное действие. Убери двойные требования. В каждом предложении максимум 12 слов.",
     "При наличии файла в sourceText верни исходный текст задания и данные таблиц до адаптации. Сохрани Ә, Ғ, Қ, Ң, Ө, Ұ, Ү, Һ, І. Извлеки таблицу в adaptedTable. Для схемы или графика заполни visualSupport. Не придумывай нечитаемые данные.",
     "В adaptedText дай материал для выполнения задания. Инструкции вынеси в steps.",
+    "В exercises верни все вопросы для самостоятельного ответа. Сохраняй исходные варианты, числа и язык, не отмечай правильные ответы. Учитывай exerciseKind, если он задан. Для single/multiple/order укажи options. Для gap укажи items с пропусками. Для match/classify дай items и перемешанные options. Для table дай названия строк в items, столбцов в options. Для boolean напиши утверждение. Для open/short/number/custom дай prompt.",
     "decoding: упрости синтаксис и объясни термины. multistep: составь последовательность отдельных действий.",
     "fatigue: сократи объём и покажи первый шаг. low_vision: убери визуальный шум.",
     "На уровне поддержки 2 дай глоссарий, подсказки к действиям и образец первого шага.",
@@ -65,6 +67,7 @@ export async function POST(request: Request) {
     gradeGroup,
     grade: parsed.data.grade,
     subject: parsed.data.subject,
+    exerciseKind: parsed.data.exerciseKind,
   });
   const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
   const url =
@@ -116,6 +119,7 @@ export async function POST(request: Request) {
       sourceText: original,
       card: {
         ...base,
+        exercises: w.exercises?.filter(validExercise),
         grade: parsed.data.grade,
         subject: parsed.data.subject,
         title: w.title,

@@ -1039,3 +1039,22 @@ footer.wrap {
   .audit td b { min-width: 32px; }
   .process-strip span { font-size: 23px; }
 }
+
+.exercise-editor, .delivery { margin-bottom: 16px; }
+.exercise-editor summary, .delivery summary { cursor: pointer; color: var(--board); padding: 8px 0; }
+.exercise-editor fieldset, .exercise { min-width: 0; border: 0; border-bottom: 1px solid var(--line); padding: 12px 0 16px; }
+.exercise legend { font-weight: 700; overflow-wrap: anywhere; }
+.exercise-kind, .delivery label, .exercise-editor label, .answer-slot { display: grid; gap: 5px; margin-block: 10px; }
+.exercise-kind select, .delivery select, .exercise-editor :is(select,textarea), .answer-slot :is(select,input,textarea) { width: 100%; min-width: 0; background: white; color: var(--ink); border: 1px solid #aaa697; border-radius: 6px; padding: 8px; }
+.exercise-editor textarea, .answer-slot textarea { min-height: 4em; }
+.exercise-editor button, .delivery button, .review-page button { padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--board); }
+.delivery a { color: var(--board); text-decoration: underline; }
+.answer-choice { display: flex; align-items: baseline; gap: .55em; margin-block: .35em; }
+.write-line { border-bottom: 1px solid #8c918c; min-height: 1.5em; }
+.review-page { max-width: 800px; padding-block: 30px; overflow-wrap:anywhere; }
+.review-page h1 { font: 400 clamp(30px,5vw,48px)/1.2 var(--font-serif); }
+.review-page section { margin: 20px 0; background: white; border: 1px solid var(--line); padding: 16px; border-radius: 8px; }
+.review-page h2, .review-page h3 { font-weight: bold; margin-top: 12px; }
+.review-page p { white-space: pre-wrap; }
+.reader-page .answer-slot :is(select,input,textarea) { background:var(--surface); color:inherit; border-color:var(--border); }
+@media print { .exercise legend, .answer-slot, .answer-choice { break-inside:avoid; } .sheetqr { width:28mm; max-width:none; } }

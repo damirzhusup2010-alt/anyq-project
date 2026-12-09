@@ -12,6 +12,7 @@ export type Input = {
 };
 export type Step = { text: string; action: Action; hint?: string };
 export type Card = {
+  exercises?: import("./exercises.ts").Exercise[];
   grade?: number;
   subject?: string;
   adaptedTable?: z.infer<typeof tableSchema>;
@@ -31,6 +32,7 @@ export type Card = {
 };
 
 import { z } from "zod";
+import { exerciseSchema, kinds } from "./exercises.ts";
 export const actionSchema = z.enum([
   "read",
   "write",
@@ -75,9 +77,11 @@ export const adaptRequestSchema = z
     subject: z.string().trim().max(100).optional(),
     gradeGroup: z.enum(["2-4", "5-11"]),
     uiLang: languageSchema,
+    exerciseKind: z.enum(kinds).optional(),
   })
   .refine((v) => (!!v.text || !!v.image || !!v.pdf) && !(v.pdf && v.image));
 export const worksheetSchema = z.strictObject({
+  exercises: z.array(exerciseSchema).max(24).optional(),
   sourceText: nonempty.optional(),
   adaptedTable: tableSchema.optional(),
   visualSupport: visualSchema.optional(),

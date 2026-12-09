@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@types/lz-string": "^1.3.34",
+    "@vercel/blob": "^2.9.0",
     "lucide-react": "^0.468.0",
     "lz-string": "^1.5.0",
     "next": "^16.0.0",

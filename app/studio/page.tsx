@@ -24,7 +24,10 @@ import { analyze, cardText, fallbackAdapt } from "../../lib/analyzer";
 import { subjects } from "../../lib/subjects";
 import { demos } from "../../lib/demoData";
 import { ui } from "../../lib/i18n";
-import { worksheetHref } from "../../lib/shareUrl";
+import { kinds, labels, type Kind, validExercise } from "../../lib/exercises";
+import { classroom } from "../../lib/classroom";
+import { ExerciseEditor } from "../../components/ExerciseFields";
+import { SheetDelivery, type Publication } from "../../components/SheetDelivery";
 import type {
   AdaptResult,
   Grade,
@@ -66,6 +69,12 @@ export default function Studio() {
   const chosenSubject = (subject === "other" ? custom.trim() : subject) || undefined;
   const [material, setCard] = useState(() => fallbackAdapt(initial));
   const card = useMemo(() => ({ ...material, grade: Number(grade) || undefined, subject: chosenSubject }), [material, grade, chosenSubject]);
+  const [exerciseKind,setExerciseKind]=useState<Kind | "">("");
+  const [delivery,setDelivery]=useState("paper");
+  const [publication,setPublication]=useState<Publication>();
+  const published=publication?.source===card && publication.mode===delivery ? publication : undefined;
+  const href=published?.url ?? "";
+  const cx=classroom[lang];
   const [mode, setMode] = useState<AdaptResult["mode"]>("offline_fallback");
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -77,13 +86,6 @@ export default function Studio() {
     if (index >= 0) loadDemo(index);
     return () => active.current?.abort();
   }, []);
-  const href = useMemo(
-    () =>
-      origin
-        ? worksheetHref(card, process.env.NEXT_PUBLIC_SITE_URL || origin)
-        : "",
-    [card, origin],
-  );
   const t = ui[lang];
   async function adapt(next: Input) {
     active.current?.abort();
@@ -102,6 +104,7 @@ export default function Studio() {
         subject: chosenSubject,
         gradeGroup: next.grade,
         uiLang: lang,
+        exerciseKind:exerciseKind || undefined,
         pdf: pdf ? photo.split(",")[1] : undefined,
         image: !pdf && photo ? photo.split(",")[1] : undefined,
       });
@@ -284,6 +287,9 @@ export default function Studio() {
                     <input value={custom} maxLength={100} onChange={e => setCustom(e.target.value)} />
                   </label>}
                 </div>
+                <label className="exercise-kind">{cx.format}<select value={exerciseKind} onChange={e=>setExerciseKind(e.target.value as Kind | "")}>
+                  <option value="">{cx.auto}</option>{kinds.map(k=><option key={k} value={k}>{labels[lang][k]}</option>)}
+                </select></label>
                 {input.sor && <p className="hint">{t.rubricHint}</p>}
               </div>
             </section>
@@ -387,6 +393,7 @@ export default function Studio() {
                 <div className="modebadge no-print" role="status">
                   {mode === "ai" ? t.ai : t.local}
                 </div>
+                <div className="no-print"><ExerciseEditor qs={card.exercises??[]} lang={lang} change={exercises=>setCard({...material,lang: material.steps.length ? material.lang : lang,exercises})}/></div>
                 <PrintSheet
                   photo={include && printedPhoto.startsWith("data:image/") ? printedPhoto : undefined}
                   localhost={
@@ -406,6 +413,7 @@ export default function Studio() {
                 />
               </div>
               <div className="printbar no-print">
+                <SheetDelivery card={card} lang={lang} mode={delivery} setMode={setDelivery} published={published} onPublish={setPublication}/>
                 {(input !== source || photo !== printedPhoto) && (
                   <p role="status">{t.pending}</p>
                 )}
@@ -420,7 +428,7 @@ export default function Studio() {
                     {t.openReader}
                   </a>
                 )}
-                <button onClick={() => window.print()}>
+                <button disabled={!!card.exercises?.some(q=>!validExercise(q)) || (delivery!=="paper" && !published)} onClick={() => window.print()}>
                   <Printer size={17} />
                   {t.print}
                 </button>

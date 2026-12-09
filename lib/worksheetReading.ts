@@ -11,6 +11,7 @@ export function worksheetReading(card: Card, sheet: string) {
     card.visualSupport?.description,
     ...(card.visualSupport?.keyPoints ?? []),
     ...card.steps.flatMap((s) => [s.text, s.hint]),
+    ...(card.exercises ?? []).flatMap(q=>[q.prompt,...(q.items??[]),...(q.options??[])]),
     ...card.glossary.map((g) => g.term + ". " + g.meaning),
     card.example,
     card.template,

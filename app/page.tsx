@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, LibraryBig, Square } from "lucide-react";
+import { ArrowRight, Square } from "lucide-react";
 import { useLanguage } from "../components/Navbar";
 import { ui } from "../lib/i18n";
 
@@ -58,7 +58,6 @@ export default function Home() {
         <p className="deck">{s.intro}</p>
         <div className="home-actions">
           <Link className="primary" href="/studio">{s.open}<ArrowRight size={18}/></Link>
-          <Link className="library-link" href="/library"><LibraryBig size={18}/>{t.library}</Link>
         </div>
       </div>
       <div className="lesson-spread">

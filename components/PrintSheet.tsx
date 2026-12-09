@@ -1,5 +1,6 @@
 import { worksheetReading } from "../lib/worksheetReading";
 import { useWorksheetSpeech } from "./useWorksheetSpeech";
+import { ExerciseFields } from "./ExerciseFields";
 import { sheetMeta } from "../lib/subjects";
 import { WorksheetVisuals } from "./WorksheetVisuals";
 import { QRCodeSVG } from "qrcode.react";
@@ -81,10 +82,10 @@ export function PrintSheet({
             t.sheet
           )}
         </h3>
-        {href && href.length <= 2200 && (
+        {href && (
           <figure
             className="sheetqr"
-            style={{ width: href.length > 950 ? "48mm" : "36mm" }}
+            style={{ width: "28mm" }}
           >
             <QRCodeSVG value={href} level="M" marginSize={4} size={160} />
             <figcaption>{t.qr}</figcaption>
@@ -100,7 +101,7 @@ export function PrintSheet({
         <label>{t.rate} <select value={speech.rate} onChange={e => { speech.stop(); speech.setRate(Number(e.target.value)); }}>
           <option value={1}>1.0×</option><option value={0.8}>0.8×</option>
         </select></label>
-        {speech.failed && <p role="status">{speech.missingKk ? t.noKk : t.noVoice}</p>}
+        {speech.failed && <p role="status">{t.noVoice}</p>}
       </div>
       {localhost && href && (
         <aside className="hostnote no-print">
@@ -111,7 +112,7 @@ export function PrintSheet({
         </aside>
       )}
       {photo && <img className="worksheet-photo" src={photo} alt={t.photo} />}
-      {href.length > 2200 && <p className="hint no-print">{t.longQr}</p>}
+
       {(["learningGoal", "adaptedText"] as const)
         .filter((key) => card[key] !== undefined)
         .map((key) => (
@@ -125,7 +126,7 @@ export function PrintSheet({
           </div>
         ))}
       <WorksheetVisuals card={card} />
-      <h4>{t.steps}</h4>
+      {card.steps.length > 0 && <h4>{t.steps}</h4>}
       <ol>
         {card.steps.map((step, i) => {
           const Icon = icons[step.action];
@@ -216,7 +217,7 @@ export function PrintSheet({
             />
           </div>
         ))}
-      <div className="answerbox ruled" />
+      {card.exercises?.length ? card.exercises.map((q,i)=><ExerciseFields key={i} q={q} lang={card.lang} index={i}/>) : <div className="answerbox ruled" />}
       {sor && (
         <>
           <h4>{t.descriptors}</h4>

@@ -10,6 +10,8 @@ import {
   Volume2,
   Square,
 } from "lucide-react";
+import { StudentAnswers } from "../../components/StudentAnswers";
+import {classroom,sheetRequest} from "../../lib/classroom";
 import { worksheetReading } from "../../lib/worksheetReading";
 import { sheetMeta } from "../../lib/subjects";
 import { WorksheetVisuals } from "../../components/WorksheetVisuals";
@@ -22,11 +24,11 @@ import type { Card, Language } from "../../lib/types";
 import { useWorksheetSpeech } from "../../components/useWorksheetSpeech";
 import "./reader.css";
 
-function Reader({ card }: { card: Card }) {
+function Reader({ card, id, review }: { card: Card; id?:string; review:boolean }) {
   const nav = useLanguage();
   const t = ui[nav.manual ? nav.lang : card.lang];
   const [theme, setTheme] = useState(
-    card.profile === "low_vision" ? "contrast" : "creamBg",
+    "white",
   );
   const [size, setSize] = useState(card.profile === "low_vision" ? 26 : 20);
   const [spacing, setSpacing] = useState(1.6);
@@ -53,13 +55,13 @@ function Reader({ card }: { card: Card }) {
         </div>
         <h1>{card.title || t.sheet}</h1>
         {sheetMeta(card, card.lang) && <p className="reader-meta">{sheetMeta(card, card.lang)}</p>}
-        <label className="progress-label">
+        {done.length > 0 && <label className="progress-label">
           {count === done.length ? t.finished : t.progress}
           <strong>
             {count} / {done.length}
           </strong>
           <progress max={done.length} value={count} />
-        </label>
+        </label>}
         <details className="reader-settings">
           <summary>
             <Settings2 size={18} />
@@ -115,7 +117,7 @@ function Reader({ card }: { card: Card }) {
           </div>
         </details>
         <div className="reader-tools">
-          <button
+          {done.length > 0 && <button
             aria-pressed={focus}
             onClick={() => {
               if (!focus) setCurrent(Math.max(0, done.indexOf(false)));
@@ -124,7 +126,7 @@ function Reader({ card }: { card: Card }) {
           >
             <Focus />
             {t.focus}
-          </button>
+          </button>}
           <button
             onClick={() =>
               speech.playing ? speech.stop() : speech.speak(all)
@@ -134,11 +136,7 @@ function Reader({ card }: { card: Card }) {
             {speech.playing ? t.stop : t.listen}
           </button>
         </div>
-        {speech.failed ? (
-          <p role="status">{speech.missingKk ? t.noKk : t.noVoice}</p>
-        ) : (
-          speech.missingKk && <p className="voice-note">{t.noKk}</p>
-        )}
+        {speech.failed && <p role="status">{t.noVoice}</p>}
         <article
           lang={card.lang}
           style={{ fontSize: size, lineHeight: spacing }}
@@ -156,7 +154,7 @@ function Reader({ card }: { card: Card }) {
             </section>
           )}
           <WorksheetVisuals card={card} />
-          <h2>{t.steps}</h2>
+          {card.steps.length > 0 && <h2>{t.steps}</h2>}
           <ol className="reader-steps">
             {card.steps.map((step, i) => (
               <li
@@ -208,6 +206,7 @@ function Reader({ card }: { card: Card }) {
               </li>
             ))}
           </ol>
+          <StudentAnswers card={card} lang={nav.manual ? nav.lang : card.lang} id={id} review={review}/>
           {card.glossary.length > 0 && (
             <section>
               <h2>{t.glossary}</h2>
@@ -249,35 +248,52 @@ function Reader({ card }: { card: Card }) {
 export default function View() {
   const [card, setCard] = useState<Card | null | undefined>(undefined);
   const nav = useLanguage();
+  const [shared,setShared]=useState<{id:string;review:boolean}>();
+  const [readError,setReadError]=useState(false);
   const [lang, setLang] = useState<Language>("ru");
   useEffect(() => {
-    function readLocation() {
+    let active:AbortController;
+    async function readLocation() {
+      active?.abort();
+      const controller=new AbortController();
+      active=controller;
+      setShared(undefined);
+      setReadError(false);
       const url = new URL(window.location.href);
+      if(url.hash.startsWith("#s.")){
+        setCard(undefined);
+        const id=url.hash.slice(3);
+        try{
+          const sheet=await sheetRequest({op:"read",id},controller.signal);
+          if(!controller.signal.aborted){setCard(sheet.card);setLang(sheet.card.lang);setShared({id,review:sheet.review});}
+        }catch{if(!controller.signal.aborted){setReadError(true);setCard(null);}}
+        return;
+      }
       const parsed = decodeWorksheetFromUrl((url.searchParams.get("d") ?? "") + url.hash.slice(1));
       setLang(parsed?.lang ?? (navigator.language.startsWith("kk") ? "kk" : "ru"));
       setCard(parsed);
     }
     readLocation();
     window.addEventListener("hashchange", readLocation);
-    return () => window.removeEventListener("hashchange", readLocation);
+    return () => { active?.abort(); window.removeEventListener("hashchange", readLocation); };
   }, []);
   const interfaceLang = nav.manual ? nav.lang : lang;
   useEffect(() => {
     document.documentElement.lang = interfaceLang;
     document.title = "ANYQ · " + ui[interfaceLang].reader;
   }, [interfaceLang]);
-  if (card === undefined) return null;
-  if (card) return <Reader key={window.location.href} card={card} />;
+  if (card === undefined) return <main className="reader-page reader-white"><p role="status">{classroom[interfaceLang].loading}</p></main>;
+  if (card) return <Reader key={window.location.href} card={card} id={shared?.id} review={!!shared?.review} />;
   const t = ui[nav.manual ? nav.lang : lang];
   return (
-    <main className="reader-page reader-empty">
+    <main className="reader-page reader-white reader-empty">
       <div className="reader-shell">
         <div className="reader-brand">
           <BookOpen />
           {t.reader}
         </div>
         <h1>{t.badLink}</h1>
-        <p>{t.badText}</p>
+        <p>{readError?classroom[interfaceLang].noLink:t.badText}</p>{readError && <button onClick={()=>location.reload()}>{classroom[interfaceLang].retry}</button>}
         <button
           className="reader-demo"
           onClick={() => {

@@ -52,7 +52,6 @@ export function Navbar() {
           {[
             ["/", t.home],
             ["/studio", t.studio],
-            ["/library", t.library],
           ].map(([url, name]) => (
             <Link
               key={url}
