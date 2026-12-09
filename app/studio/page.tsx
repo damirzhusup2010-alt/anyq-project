@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { PhotoInput } from "../../components/PhotoInput";
 import { useLanguage } from "../../components/Navbar";
-import { analyze, cardText, fallbackAdapt } from "../../lib/analyzer";
+import { analyze, cardText } from "../../lib/analyzer";
 import { subjects } from "../../lib/subjects";
 import { demos } from "../../lib/demoData";
 import { ui } from "../../lib/i18n";
@@ -65,6 +65,7 @@ export default function Studio() {
     [include, setInclude] = useState(false),
     [message, setMessage] = useState<AdaptIssue | null>(null);
   const [preparing, setPreparing] = useState(false);
+  const [pages,setPages]=useState<string[]>([]);
   const pdf = photo.startsWith("data:application/pdf;");
   const [original, setOriginal] = useState(initial.text);
   const [photoVersion, setPhotoVersion] = useState(0);
@@ -121,7 +122,8 @@ export default function Studio() {
         uiLang: lang,
         exerciseKind:exerciseKind || undefined,
         pdf: pdf ? photo.split(",")[1] : undefined,
-        image: !pdf && photo ? photo.split(",")[1] : undefined,
+        pages: pages.length ? pages.map(v=>v.split(",")[1]) : undefined,
+        image: !pdf && !pages.length && photo ? photo.split(",")[1] : undefined,
       });
       if (new Blob([body]).size >= 4000000) {
         setMessage("tooLarge");
@@ -179,11 +181,7 @@ export default function Studio() {
     active.current?.abort();
     setBusy(false);
     setSource(next);
-    setCard({
-      ...fallbackAdapt(next),
-      adaptedTable: d.adaptedTable,
-      demoAudioUrl: d.demoAudioUrl,
-    });
+    setPages([]);
     setPhoto("");
     setPhotoVersion((v) => v + 1);
     setInclude(false);
@@ -245,9 +243,11 @@ export default function Studio() {
                   key={photoVersion}
                   lang={lang}
                   onPreparing={setPreparing}
+                  onClearText={(previous)=>setInput(v=>v.text===previous ? {...v,text:""} : v)}
                   onText={(text) => setInput((v) => ({ ...v, text }))}
                   photo={photo}
-                  onChange={(v) => {
+                  onChange={(v,p) => {
+                    setPages(p ?? []);
                     active.current?.abort();
                     setBusy(false);
                     setPhoto(v);

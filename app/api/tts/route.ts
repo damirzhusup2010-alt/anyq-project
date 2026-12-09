@@ -1,3 +1,4 @@
+import { reserveInference } from "../../../lib/aiBudget.ts";
 import { z } from "zod";
 import { firstChunk } from "../../../lib/speechText.ts";
 import { pcmToWav } from "../../../lib/pcmToWav.ts";
@@ -17,6 +18,8 @@ export async function POST(request: Request) {
     return Response.json({ error: "invalid_input" }, { status: 400 });
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) return unavailable();
+  const limited = await reserveInference(request,"tts");
+  if(limited) return limited;
   const { text, lang } = parsed.data;
   const instruction =
     lang === "kk"

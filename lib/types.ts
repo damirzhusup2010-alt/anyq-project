@@ -69,6 +69,7 @@ export const adaptRequestSchema = z
       .max(3400000)
       .regex(/^\/9j\/[A-Za-z0-9+/]*={0,2}$/)
       .optional(),
+    pages: z.array(z.string().max(3400000).regex(/^\/9j\/[A-Za-z0-9+/]*={0,2}$/)).min(1).max(8).optional(),
     pdf: z.string().max(3400000).regex(/^JVBERi0[A-Za-z0-9+/]*={0,2}$/).optional(),
     barrier: profileSchema,
     supportLevel: levelSchema,
@@ -79,7 +80,7 @@ export const adaptRequestSchema = z
     uiLang: languageSchema,
     exerciseKind: z.enum(kinds).optional(),
   })
-  .refine((v) => (!!v.text || !!v.image || !!v.pdf) && !(v.pdf && v.image));
+  .refine((v) => (!!v.text || !!v.image || !!v.pdf || !!v.pages) && [v.image,v.pdf,v.pages].filter(Boolean).length <= 1 && (v.pages?.reduce((n,p)=>n+p.length,0) ?? 0) <= 3400000);
 export const worksheetSchema = z.strictObject({
   lang: languageSchema.optional(),
   template: nonempty.optional(),

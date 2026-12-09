@@ -77,8 +77,8 @@ test("Адаптация сообщает об ошибках и повторя�
   const call = () => adapt(request(input));
   assert.equal((await call()).status, 503);
   process.env.GEMINI_API_KEY = "test";
-  process.env.GEMINI_MODEL = "primary";
-  process.env.GEMINI_FALLBACK_MODEL = "backup";
+  process.env.GEMINI_MODEL = "gemini-3.5-flash-lite";
+  process.env.GEMINI_FALLBACK_MODEL = "gemini-3.8-flash";
   const urls: string[] = [];
   let statuses: number[] = [];
   const fetchMock = t.mock.method(
@@ -113,7 +113,7 @@ test("Адаптация сообщает об ошибках и повторя�
     statuses = status === 404 ? [404, 200] : [status, status, 200];
     const res = await call();
     assert.equal(res.status, 200);
-    assert.match(urls.at(-1)!, /backup:generateContent/);
+    assert.match(urls.at(-1)!, /gemini-3\.8-flash:generateContent/);
     assert.equal((await res.json()).card.descriptors[0].points, 8);
   }
   statuses = [429, 429, 429, 429];

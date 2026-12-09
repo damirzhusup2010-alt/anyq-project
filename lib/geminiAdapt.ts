@@ -3,6 +3,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { validExercise, type Kind } from "./exercises.ts";
 import { worksheetSchema } from "./types.ts";
 
+import {
+  chatVision,
+  cloudModel,
+  routerModel,
+  type Provider,
+} from "./chatVision.ts";
+
 type Code =
   | "configuration"
   | "invalid_input"
@@ -66,7 +73,9 @@ function httpFailure(
   },
   retryAfter: string | null,
 ) {
-  const reasons = details.error?.details ?? [];
+  const reasons = Array.isArray(details.error?.details)
+    ? details.error.details
+    : [];
   if (
     [401, 403].includes(status) ||
     reasons.some((d) => d.reason?.startsWith("API_KEY")) ||
@@ -119,15 +128,44 @@ export async function generateWorksheet(
     subject?: string;
     exerciseKind?: Kind;
   },
+  onlyProvider?: Provider,
+  firstProvider?: Provider,
 ) {
   const { text: source, grade, subject, exerciseKind } = material;
-  const primary = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
-  const backup =
-    process.env.GEMINI_FALLBACK_MODEL?.trim() ||
-    (primary === "gemini-3.8-flash"
-      ? "gemini-3.5-flash-lite"
-      : "gemini-3.8-flash");
-  const pending = [primary, primary, backup, primary];
+  const freeModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
+  const configured = process.env.GEMINI_MODEL?.trim() || "";
+  const primary = freeModels.includes(configured) ? configured : freeModels[0];
+  const backup = freeModels.find((model) => model !== primary)!;
+  const canChat = parts.every(
+    (p) => !("inlineData" in p) || p.inlineData.mimeType.startsWith("image/"),
+  );
+  const pending: { provider: Provider; model: string }[] = [];
+  const add = (provider: Provider, model: string) => {
+    if (!onlyProvider || onlyProvider === provider)
+      pending.push({ provider, model });
+  };
+  if (key) add("gemini", primary);
+  if (process.env.OPENROUTER_API_KEY?.trim())
+    add("openrouter", canChat ? routerModel : "meta/muse-ember-1.1:free");
+  if (
+    canChat &&
+    process.env.CLOUDFLARE_API_TOKEN?.trim() &&
+    process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
+  )
+    add("cloudflare", cloudModel);
+  if (canChat && process.env.OPENROUTER_API_KEY?.trim())
+    add("openrouter", "google/gemma-4-26b-a4b-it:free");
+  if (key) {
+    if (pending.length === 1) add("gemini", primary);
+    add("gemini", backup);
+  }
+  if (!pending.length) throw new AdaptFailure("configuration", 503);
+  if (firstProvider)
+    pending.sort(
+      (a, b) =>
+        Number(b.provider === firstProvider) -
+        Number(a.provider === firstProvider),
+    );
   const deadline = Date.now() + 128000;
   const outputSchema = structuredClone(schema);
   outputSchema.required.push("lang", "exercises");
@@ -151,52 +189,87 @@ export async function generateWorksheet(
   let attempts = 0;
   while (pending.length) {
     signal.throwIfAborted();
-    const model = pending.shift()!,
+    const { model, provider } = pending.shift()!,
       started = Date.now();
     const remaining = deadline - started;
     if (remaining < 1500) throw new AdaptFailure("timeout", 504);
     const timeout = AbortSignal.timeout(
       Math.min(
         remaining,
-        model === backup ? 28000 : kind === "text" ? 30000 : 40000,
+        provider === "openrouter"
+          ? 42000
+          : model === backup
+            ? 28000
+            : kind === "text"
+              ? 22000
+              : 30000,
       ),
     );
     attempts++;
     try {
-      const res = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/" +
-          encodeURIComponent(model) +
-          ":generateContent",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-goog-api-key": key,
-          },
-          body: payload,
-          cache: "no-store",
-          signal: AbortSignal.any([signal, timeout]),
-        },
-      );
-      if (!res.ok)
-        throw httpFailure(
-          res.status,
-          await res.json().catch(() => ({})),
-          res.headers.get("retry-after"),
-        );
+      const attemptSignal = AbortSignal.any([signal, timeout]);
+      const res =
+        provider !== "gemini"
+          ? await chatVision(
+              provider,
+              model,
+              system,
+              parts,
+              outputSchema,
+              attemptSignal,
+            )
+          : await fetch(
+              "https://generativelanguage.googleapis.com/v1beta/models/" +
+                encodeURIComponent(model) +
+                ":generateContent",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "x-goog-api-key": key,
+                },
+                body: payload,
+                cache: "no-store",
+                signal: attemptSignal,
+              },
+            );
+      if (!res.ok) {
+        const detail = await res.json().catch(() => ({}));
+        if (provider === "cloudflare")
+          console.warn(
+            JSON.stringify({
+              event: "cloudflare_status",
+              requestId,
+              status: res.status,
+              codes: detail.errors?.map((v: { code?: number }) =>
+                Number(v.code),
+              ),
+            }),
+          );
+        throw httpFailure(res.status, detail, res.headers.get("retry-after"));
+      }
       const data = await res.json();
+      if (data.error)
+        throw httpFailure(Number(data.error.code) || 503, {}, null);
+      const chat = data.choices?.[0] ?? data.result?.choices?.[0];
       const candidate = data.candidates?.[0];
       if (
+        chat?.finish_reason === "content_filter" ||
         data.promptFeedback?.blockReason ||
         ["SAFETY", "PROHIBITED_CONTENT", "RECITATION", "BLOCKLIST"].includes(
           candidate?.finishReason,
         )
       )
         throw new AdaptFailure("blocked", 422);
-      const json = candidate?.content?.parts
-        ?.filter((p: { thought?: boolean }) => !p.thought)
-        .map((p: { text?: string }) => p.text ?? "")
-        .join("");
+      const json =
+        provider !== "gemini"
+          ? String(chat?.message?.content ?? data.result?.response ?? "")
+              .trim()
+              .replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/gi, "")
+          : candidate?.content?.parts
+              ?.filter((p: { thought?: boolean }) => !p.thought)
+              .map((p: { text?: string }) => p.text ?? "")
+              .join("");
       let parsed: unknown;
       try {
         parsed = JSON.parse(json, (name, value) =>
@@ -245,7 +318,12 @@ export async function generateWorksheet(
         kind === "text"
           ? source
           : [source, checked.data.sourceText].filter(Boolean).join("\n")
-      ).replace(/^\s*\d+[.)]\s+|^\s*\d+\s*$/gm, "");
+      )
+        .replace(
+          /\d{1,2}\s*[-–]?\s*(?:сынып|класс)(?!\p{L})|(?:класс|сынып)\s*[:№]?\s*\d{1,2}(?!\d)/giu,
+          "",
+        )
+        .replace(/^\s*\d+[.)]\s+|^\s*\d+\s*$/gm, "");
       const quantities = (value: string) =>
         value
           .replace(/(\d)[\u00a0\u202f](?=\d{3}\b)/gu, "$1")
@@ -283,12 +361,13 @@ export async function generateWorksheet(
           requestId,
           kind,
           model,
+          provider,
           attempt: attempts,
           status: 200,
           ms: Date.now() - started,
         }),
       );
-      return { worksheet: checked.data, model, attempts };
+      return { worksheet: checked.data, model, provider, attempts };
     } catch (err) {
       if (signal.aborted) throw err;
       const failure =
@@ -304,6 +383,7 @@ export async function generateWorksheet(
           requestId,
           kind,
           model,
+          provider,
           attempt: attempts,
           code: failure.code,
           status: failure.status,
@@ -311,13 +391,16 @@ export async function generateWorksheet(
           ms: Date.now() - started,
         }),
       );
-      if (failure.retry === "never") throw failure;
+      if (failure.code === "configuration" && failure.retry === "never") {
+        for (let i = pending.length - 1; i >= 0; i--)
+          if (pending[i].provider === provider) pending.splice(i, 1);
+      } else if (failure.retry === "never") throw failure;
       if (failure.retry === "model") {
         for (let i = pending.length - 1; i >= 0; i--)
-          if (pending[i] === model) pending.splice(i, 1);
+          if (pending[i].model === model) pending.splice(i, 1);
       } else if (
         failure.code === "timeout" &&
-        pending[0] === model &&
+        pending[0]?.model === model &&
         pending.length > 1
       )
         pending.shift();
@@ -325,7 +408,7 @@ export async function generateWorksheet(
       const backoff =
         Math.min(3500, 800 * 2 ** (attempts - 1)) + Math.random() * 400;
       const pause =
-        pending[0] === model ? Math.max(failure.wait, backoff) : backoff;
+        pending[0]?.model === model ? Math.max(failure.wait, backoff) : backoff;
       if (pause >= deadline - Date.now()) throw failure;
       await delay(pause, undefined, { signal });
     }
