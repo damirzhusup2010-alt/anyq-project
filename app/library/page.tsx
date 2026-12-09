@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, BookMarked } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { demos } from "../../lib/demoData";
 import { ui } from "../../lib/i18n";
 import { useLanguage } from "../../components/Navbar";
@@ -66,10 +66,9 @@ export default function Library() {
             href={"/studio?demo=" + d.id}
             className="panel librarycard"
           >
-            <BookMarked size={22} />
+            
             <span>
-              {d.names[n]} · {d.grade} {t.grade} ·{" "}
-              {d.lang === "kk" ? "Қаз" : "Рус"}
+              <small>{d.names[n]}</small> <small>{d.grade} {t.grade}</small> <small>{d.lang === "kk" ? "Қаз" : "Рус"}</small>
             </span>
             <h2>{d.titles[n]}</h2>
             <p lang={d.lang}>{d.text}</p>

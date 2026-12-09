@@ -14,7 +14,6 @@ import {
   ListOrdered,
   PencilLine,
   Printer,
-  Ruler,
   ShieldCheck,
   SlidersHorizontal,
   Timer,
@@ -210,17 +209,7 @@ export default function Studio() {
             <h1>{t.title}</h1>
             <p>{t.intro}</p>
           </div>
-          <div className="illustration" aria-hidden>
-            <div className="notebook back" />
-            <div className="notebook front">
-              <i />
-              <i />
-              <i />
-              <i />
-            </div>
-            <Ruler className="ruler" size={86} strokeWidth={1.1} />
-            <div className="pencil" />
-          </div>
+
         </div>
         <div className="columns">
           <div className="left no-print">

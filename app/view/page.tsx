@@ -26,7 +26,7 @@ function Reader({ card }: { card: Card }) {
   const nav = useLanguage();
   const t = ui[nav.manual ? nav.lang : card.lang];
   const [theme, setTheme] = useState(
-    card.profile === "low_vision" ? "contrast" : "white",
+    card.profile === "low_vision" ? "contrast" : "creamBg",
   );
   const [size, setSize] = useState(card.profile === "low_vision" ? 26 : 20);
   const [spacing, setSpacing] = useState(1.6);

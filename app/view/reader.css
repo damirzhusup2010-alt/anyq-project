@@ -1,16 +1,17 @@
 .reader-page {
-  --surface: white;
-  --accent: #504782;
-  --border: #d6d4dd;
-  --dim: #676772;
+  --surface: #FAF7F0;
+  --accent: #1E4D3B;
+  --border: #E4DFD3;
+  --dim: #5E5A50;
   background: var(--surface);
-  color: #252935;
+  color: #1C1B18;
   min-height: 100vh;
-  font-family: var(--pt), sans-serif;
+  font-family: var(--font-reading), sans-serif;
   padding: 24px 18px 64px;
 }
+.reader-white { --surface: white; }
 .reader-creamBg {
-  --surface: #fdf6e3;
+  --surface: #FAF7F0;
 }
 .reader-mintBg {
   --surface: #edf7f1;
@@ -59,7 +60,7 @@
   margin: 1em 0 0.5em;
 }
 .reader-page article {
-  font-family: var(--andika), sans-serif;
+  font-family: var(--font-reading), sans-serif;
   overflow-wrap: anywhere;
 }
 .reader-page article p,
@@ -80,7 +81,7 @@
 .reader-settings {
   border-block: 1px solid var(--border);
   padding: 13px 0;
-  margin: 18px 0;
+  margin: 12px 0;
 }
 .reader-settings summary,
 .reader-term summary {
@@ -142,7 +143,7 @@
   gap: 8px;
   padding: 14px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 8px;
   margin: 9px 0;
 }
 .reader-steps label {

@@ -24,11 +24,13 @@ export function MetricsComparison({
   const rows = [
     {
       Icon: WholeWord,
+      alerts: [before.overload, after.overload],
       title: t.asl,
       values: [before, after].map((m) => format.format(m.avgSentenceLength)),
     },
     {
       Icon: ListChecks,
+      alerts: [before, after].map(m => m.doubleRequirements.length > 0),
       title: t.double,
       values: [before, after].map((m) => m.doubleRequirements.length),
     },
@@ -60,7 +62,7 @@ export function MetricsComparison({
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ Icon, title, values }) => (
+          {rows.map(({ Icon, title, values, alerts }) => (
             <tr key={title}>
               <th scope="row">
                 <span>
@@ -68,16 +70,16 @@ export function MetricsComparison({
                   {title}
                 </span>
               </th>
-              <td>{values[0]}</td>
+              <td><span className={alerts?.[0] ? "metric-warn" : undefined}>{values[0]}</span></td>
               <td>→</td>
               <td>
-                <b>{values[1]}</b>
+                <b className={alerts?.[1] ? "metric-warn" : undefined}>{values[1]}</b>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <div className="auditfoot">
+      <div className={after.sorValidation?.status === "warning" ? "auditfoot score-warning" : "auditfoot"}>
         <ClipboardCheck size={16} />
         <strong>{t.score}</strong>
         {after.sorValidation && before.sorValidation ? (
