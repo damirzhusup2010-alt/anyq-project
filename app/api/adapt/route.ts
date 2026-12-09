@@ -1,5 +1,5 @@
 import { adaptPrompt } from "../../../lib/adaptPrompt.ts";
-import { reserveInference } from "../../../lib/aiBudget.ts";
+import { reserveAdaptation } from "../../../lib/adaptWindow.ts";
 import { randomUUID } from "node:crypto";
 import { AdaptFailure, generateWorksheet } from "../../../lib/geminiAdapt.ts";
 import { detectLanguage } from "../../../lib/analyzer.ts";
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
     exerciseKind,
   } = parsed.data;
   const budgetStart = Date.now();
-  const limited = await reserveInference(request, "adapt", requestId);
+  const limited = reserveAdaptation(request, requestId);
   if (limited) return limited;
   const budgetMs = Date.now() - budgetStart;
   const aiStart = Date.now();

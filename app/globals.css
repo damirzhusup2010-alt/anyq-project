@@ -1058,3 +1058,7 @@ footer.wrap {
 .review-page p { white-space: pre-wrap; }
 .reader-page .answer-slot :is(select,input,textarea) { background:var(--surface); color:inherit; border-color:var(--border); }
 @media print { .exercise legend, .answer-slot, .answer-choice { break-inside:avoid; } .sheetqr { width:28mm; max-width:none; } }
+
+.document-preview { margin-block: .5rem; text-align: start; }
+.document-preview summary { cursor: pointer; }
+.document-preview pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }

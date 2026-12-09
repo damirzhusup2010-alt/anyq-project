@@ -1,9 +1,9 @@
-import { reserveAdaptWindow, type AdaptWindow } from "./adaptWindow.ts";
 import { createHmac } from "node:crypto";
 import {
   BlobNotFoundError,
   BlobPreconditionFailedError,
   get,
+  head,
   put,
 } from "@vercel/blob";
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,7 +17,7 @@ const hot = new Map<string, number>();
 // Reserve before inference. Conditional Blob writes share the limit across cold starts and regions.
 export async function reserveInference(
   request: Request,
-  feature: "adapt" | "tts",
+  feature: "tts",
   requestId?: string,
 ): Promise<Response | undefined> {
   const origin = request.headers.get("origin");
@@ -38,10 +38,7 @@ export async function reserveInference(
     .digest("hex")
     .slice(0, 24);
   const date = new Date().toISOString().slice(0, 10);
-  const path =
-    feature === "adapt"
-      ? "quotas/adapt/window-v2.json"
-      : "quotas/tts/" + date + ".json";
+  const path = "quotas/tts/" + date + ".json";
   const minute = Math.floor(Date.now() / 60000);
   const denied = (until: number) => {
     const seconds = Math.max(1, Math.ceil((until - Date.now()) / 1000));
@@ -83,43 +80,41 @@ export async function reserveInference(
         current?.statusCode === 200
           ? await new Response(current.stream).json()
           : null;
-      let state: Counter | AdaptWindow;
-      let retryAt = 0;
-      if (feature === "adapt") {
-        const decision = reserveAdaptWindow(
-          stored ?? { hits: [] },
-          id,
-          Date.now(),
-        );
-        retryAt = decision.retryAt ?? 0;
-        state = decision.state ?? { hits: [] };
-      } else {
-        const speech: Counter = stored ?? { total: 0, clients: {} };
-        const user = speech.clients[id] ?? { day: 0, minute, count: 0 };
-        if (user.minute !== minute) {
-          user.minute = minute;
-          user.count = 0;
-        }
-        if (speech.total >= 240 || user.day >= 90 || user.count >= 20)
-          retryAt = (minute + 1) * 60000;
-        user.day++;
-        user.count++;
-        speech.total++;
-        speech.clients[id] = user;
-        state = speech;
+      const state: Counter = stored ?? { total: 0, clients: {} };
+      const user = state.clients[id] ?? { day: 0, minute, count: 0 };
+      if (user.minute !== minute) {
+        user.minute = minute;
+        user.count = 0;
       }
+      const retryAt =
+        state.total >= 240 || user.day >= 90 || user.count >= 20
+          ? (minute + 1) * 60000
+          : 0;
+      user.day++;
+      user.count++;
+      state.total++;
+      state.clients[id] = user;
       if (retryAt) {
         if (hot.size > 1024) hot.clear();
         hot.set(hotKey, retryAt);
         return denied(retryAt);
       }
       try {
+        let etag = current?.blob.etag;
+        if (etag?.startsWith("W/")) {
+          // A compressed GET representation has a weak validator. Only write if HEAD still identifies the version we read.
+          const metadata = await head(path, { abortSignal: signal });
+          const value = (tag: string) =>
+            tag.replace(/^W\//, "").replace(/^"|"$/g, "");
+          if (value(etag) !== value(metadata.etag)) continue;
+          etag = metadata.etag;
+        }
         await put(path, JSON.stringify(state), {
           access: "private",
           addRandomSuffix: false,
           ttlDays: 2,
           abortSignal: signal,
-          ifMatch: current?.blob.etag,
+          ifMatch: etag,
           allowOverwrite: !!current,
         });
         return;
@@ -139,7 +134,7 @@ export async function reserveInference(
   }
   return Response.json(
     {
-      error: feature === "adapt" ? "budget_unavailable" : "upstream",
+      error: "upstream",
       requestId,
     },
     { status: 503, headers: { "Retry-After": "3" } },

@@ -83,14 +83,15 @@ export function PhotoInput({
   photo: string;
   onPreparing: (v: boolean) => void;
   onText: (text: string) => void;
-  onClearText: (previous: string) => void;
+  onClearText: (previous: string, replacingDocument?: boolean) => void;
   onChange: (v: string, pages?: string[]) => void;
 }) {
   const t = ui[lang],
     picker = useRef<HTMLInputElement>(null),
     camera = useRef<HTMLInputElement>(null),
     generation = useRef(0),
-    importedText = useRef("");
+    importedText = useRef(""),
+    documentJob = useRef<AbortController | null>(null);
   const [state, setState] = useState<"idle" | "error" | "busy">("idle");
   const [name, setName] = useState("");
   const [issue, setIssue] = useState("");
@@ -99,13 +100,18 @@ export function PhotoInput({
   useEffect(
     () => () => {
       generation.current++;
+      documentJob.current?.abort();
     },
     [],
   );
   async function load(file?: File) {
     if (!file) return;
     const id = ++generation.current;
-    if (importedText.current) onClearText(importedText.current);
+    documentJob.current?.abort();
+    const job = new AbortController();
+    documentJob.current = job;
+    if (importedText.current)
+      onClearText(importedText.current, /\.(pdf|docx|txt)$/i.test(file.name));
     importedText.current = "";
     onChange("");
     setName("");
@@ -126,9 +132,7 @@ export function PhotoInput({
           : undefined;
         const text = document
           ? document.text
-          : new TextDecoder("utf-8", { fatal: true }).decode(
-              await file.arrayBuffer(),
-            );
+          : await (await import("../lib/readDocument")).readPlainText(file);
         if (
           (!text.trim() && !document?.images.length) ||
           text.length > 80000 ||
@@ -160,23 +164,43 @@ export function PhotoInput({
       let v: string;
       let pages: string[] = [];
       if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") {
-        pages = await (await import("../lib/readDocument")).readPdf(file);
-        v =
-          pages[0] ||
-          (await dataUrl(file)).replace(
-            /^data:[^;]*;/,
-            "data:application/pdf;",
-          );
+        const result = await (
+          await import("../lib/readDocument")
+        ).readPdf(file, job.signal);
+        if (id !== generation.current) return;
+        if (result.text) {
+          onText(result.text);
+          importedText.current = result.text;
+          setPreviews(result.preview);
+          setName(file.name);
+          setState("idle");
+          return;
+        }
+        pages = result.pages;
+        v = result.native
+          ? (await dataUrl(file)).replace(
+              /^data:[^;]*;/,
+              "data:application/pdf;",
+            )
+          : pages[0];
+        if (id === generation.current && result.native)
+          setPreviews(result.preview);
       } else v = await compressPhoto(file);
       if (id === generation.current) {
         onChange(v, pages);
         setName(file.name);
-        setPreviews(pages);
+        if (!v.startsWith("data:application/pdf;")) setPreviews(pages);
         setState("idle");
       }
     } catch (error) {
       if (id === generation.current) {
-        setIssue(error instanceof Error ? error.message : "");
+        setIssue(
+          error instanceof Error
+            ? error.name === "PasswordException"
+              ? "password"
+              : error.message
+            : "",
+        );
         setState("error");
       }
     } finally {
@@ -215,11 +239,21 @@ export function PhotoInput({
             width="100%"
             height="270"
             aria-label={t.photo}
-          />
+          >
+            {previews[0] && <img src={previews[0]} alt={t.photo} />}
+          </object>
         </div>
       )}
-      {photo.startsWith("data:image/") && (
+      {(photo.startsWith("data:image/") || (!photo && previews.length > 0)) && (
         <img src={previews[page] || photo} alt={t.photo} />
+      )}
+      {importedText.current && name && (
+        <details className="document-preview">
+          <summary>
+            {lang === "kk" ? "Құжаттан алынған мәтін" : "Текст из документа"}
+          </summary>
+          <pre>{importedText.current}</pre>
+        </details>
       )}
       {previews.length > 1 && (
         <div>
@@ -255,6 +289,7 @@ export function PhotoInput({
           <button
             onClick={() => {
               generation.current++;
+              documentJob.current?.abort();
               setState("idle");
               if (importedText.current) onClearText(importedText.current);
               importedText.current = "";
@@ -291,11 +326,13 @@ export function PhotoInput({
         <p role="status">
           {state === "busy"
             ? t.processing
-            : issue === "export_pdf"
-              ? t.exportPdf
-              : issue === "split"
-                ? t.splitPdf
-                : t.badPhoto}
+            : issue === "password"
+              ? t.protectedPdf
+              : issue === "export_pdf"
+                ? t.exportPdf
+                : issue === "split"
+                  ? t.splitPdf
+                  : t.badPhoto}
         </p>
       )}
     </div>

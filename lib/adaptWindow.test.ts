@@ -34,3 +34,27 @@ test("Bot bursts have a finite retry time, including distributed and sustained b
     now + 60000,
   );
 });
+test("Production adaptation accepts a normal series without Blob credentials or network access and still throttles bursts", async (t) => {
+  const previous = { ...process.env };
+  t.after(() => {
+    process.env = previous;
+  });
+  process.env.VERCEL = "1";
+  delete process.env.BLOB_READ_WRITE_TOKEN;
+  const { reserveAdaptation } = await import("./adaptWindow.ts");
+  const req = new Request("https://anyq.invalid/api/adapt", {
+    headers: {
+      origin: "https://anyq.invalid",
+      "x-vercel-forwarded-for": "192.0.2.88",
+    },
+  });
+  const network = t.mock.method(globalThis, "fetch", () => {
+    throw Error("Unexpected network request");
+  });
+  for (let i = 0; i < 12; i++)
+    assert.equal(reserveAdaptation(req, "test"), undefined);
+  const limited = reserveAdaptation(req, "test");
+  assert.equal(limited?.status, 429);
+  assert.equal((await limited!.json()).error, "local_rate_limit");
+  assert.equal(network.mock.callCount(), 0);
+});

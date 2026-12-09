@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 type Hit = { client: string; at: number };
 export type AdaptWindow = { hits: Hit[] };
 
@@ -27,4 +28,51 @@ export function reserveAdaptWindow(
   }
   if (retryAt > now) return { retryAt };
   return { state: { hits: [...hits, { client, at: now }] } };
+}
+const instanceSalt = randomBytes(32);
+let activeWindow: AdaptWindow = { hits: [] };
+
+// Synchronous reservation is atomic within a function instance; no uploaded content or raw addresses are kept.
+export function reserveAdaptation(request: Request, requestId: string) {
+  const headers = {
+    "Cache-Control": "no-store",
+    "X-Anyq-Request-Id": requestId,
+  };
+  const origin = request.headers.get("origin");
+  if (origin && origin !== new URL(request.url).origin)
+    return Response.json(
+      { error: "invalid_input", requestId },
+      { status: 403, headers },
+    );
+  if (!process.env.VERCEL) return;
+  const addr = (
+    request.headers.get("x-vercel-forwarded-for") ||
+    request.headers.get("x-forwarded-for") ||
+    "unknown"
+  )
+    .split(",")[0]
+    .trim();
+  const client = createHmac("sha256", instanceSalt)
+    .update(addr)
+    .digest("hex")
+    .slice(0, 24);
+  const now = Date.now();
+  const decision = reserveAdaptWindow(activeWindow, client, now);
+  if (decision.state) {
+    activeWindow = decision.state;
+    return;
+  }
+  const seconds = Math.max(1, Math.ceil((decision.retryAt - now) / 1000));
+  console.info(
+    JSON.stringify({
+      event: "local_rate_limit",
+      feature: "adapt",
+      requestId,
+      seconds,
+    }),
+  );
+  return Response.json(
+    { error: "local_rate_limit", requestId, retryAfter: seconds },
+    { status: 429, headers: { ...headers, "Retry-After": String(seconds) } },
+  );
 }

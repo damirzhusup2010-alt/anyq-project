@@ -246,7 +246,7 @@ export default function Studio() {
                   key={photoVersion}
                   lang={lang}
                   onPreparing={setPreparing}
-                  onClearText={(previous)=>setInput(v=>v.text===previous ? {...v,text:""} : v)}
+                  onClearText={(previous,replacingDocument)=>setInput(v=>replacingDocument || v.text===previous ? {...v,text:""} : v)}
                   onText={(text) => setInput((v) => ({ ...v, text }))}
                   photo={photo}
                   onChange={(v,p) => {
