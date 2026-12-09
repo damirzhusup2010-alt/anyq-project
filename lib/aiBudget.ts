@@ -68,11 +68,13 @@ export async function reserveInference(
   const hotKey = feature + id;
   const until = hot.get(hotKey) ?? 0;
   if (until > Date.now()) return denied(until);
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(6000)]);
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
       const current = await get(path, {
         access: "private",
         useCache: false,
+        abortSignal: signal,
       }).catch((e) => {
         if (e instanceof BlobNotFoundError) return null;
         throw e;
@@ -116,6 +118,7 @@ export async function reserveInference(
           access: "private",
           addRandomSuffix: false,
           ttlDays: 2,
+          abortSignal: signal,
           ifMatch: current?.blob.etag,
           allowOverwrite: !!current,
         });
@@ -126,14 +129,19 @@ export async function reserveInference(
           (e instanceof Error && /already exists/i.test(e.message))
         ))
           throw e;
-        await delay(150 + Math.random() * 250);
+        await delay(150 + Math.random() * 250, undefined, { signal });
       }
     }
   } catch {
-    console.warn(JSON.stringify({ event: "budget_unavailable", feature }));
+    console.warn(
+      JSON.stringify({ event: "budget_unavailable", feature, requestId }),
+    );
   }
   return Response.json(
-    { error: "upstream" },
+    {
+      error: feature === "adapt" ? "budget_unavailable" : "upstream",
+      requestId,
+    },
     { status: 503, headers: { "Retry-After": "3" } },
   );
 }

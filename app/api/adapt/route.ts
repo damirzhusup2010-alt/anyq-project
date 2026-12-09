@@ -5,7 +5,7 @@ import { AdaptFailure, generateWorksheet } from "../../../lib/geminiAdapt.ts";
 import { detectLanguage } from "../../../lib/analyzer.ts";
 import { adaptRequestSchema, type AdaptResult } from "../../../lib/types.ts";
 
-export const maxDuration = 150;
+export const maxDuration = 105;
 export async function POST(request: Request) {
   const requestId = randomUUID();
   const headers = {
@@ -39,8 +39,11 @@ export async function POST(request: Request) {
     uiLang,
     exerciseKind,
   } = parsed.data;
+  const budgetStart = Date.now();
   const limited = await reserveInference(request, "adapt", requestId);
   if (limited) return limited;
+  const budgetMs = Date.now() - budgetStart;
+  const aiStart = Date.now();
   const key = process.env.GEMINI_API_KEY?.trim() ?? "";
   const attachment = pdf || image || pages?.[0];
   const system = adaptPrompt;
@@ -84,7 +87,7 @@ export async function POST(request: Request) {
       pdf || pages ? "pdf" : image ? "image" : "text",
       requestId,
       request.signal,
-      { text, grade, subject, exerciseKind },
+      { text, grade, subject, exerciseKind, isSor },
     );
     const original = [text, attachment ? w.sourceText : ""]
       .filter(Boolean)
@@ -122,6 +125,8 @@ export async function POST(request: Request) {
     return Response.json(result, {
       headers: {
         ...headers,
+        "Server-Timing":
+          "budget;dur=" + budgetMs + ", ai;dur=" + (Date.now() - aiStart),
         "X-Anyq-Model": model,
         "X-Anyq-Provider": provider,
         "X-Anyq-Attempts": String(attempts),

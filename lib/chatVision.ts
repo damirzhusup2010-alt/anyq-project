@@ -90,12 +90,17 @@ export async function chatVision(
       messages: [
         {
           role: "system",
-          content:
-            system +
-            "\nВерни только один объект JSON по схеме: " +
-            JSON.stringify(schema),
+          content: router
+            ? system +
+              "\nВерни один объект JSON по схеме: " +
+              JSON.stringify(schema)
+            : system,
         },
-        { role: "user", content },
+        {
+          role: "user",
+          content:
+            parts.length === 1 && "text" in parts[0] ? parts[0].text : content,
+        },
       ],
       ...(router &&
       parts.some(
@@ -116,7 +121,12 @@ export async function chatVision(
           }),
       temperature: 0.15,
       ...(router
-        ? { provider: { max_price: { prompt: 0, completion: 0 } } }
+        ? {
+            provider: {
+              sort: "throughput",
+              max_price: { prompt: 0, completion: 0 },
+            },
+          }
         : {}),
     }),
   });

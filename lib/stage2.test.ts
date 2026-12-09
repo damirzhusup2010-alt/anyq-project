@@ -110,7 +110,7 @@ test("Адаптация сообщает об ошибках и повторя�
   }
   for (const status of [404, 429, 503]) {
     urls.length = 0;
-    statuses = status === 404 ? [404, 200] : [status, status, 200];
+    statuses = [status, 200];
     const res = await call();
     assert.equal(res.status, 200);
     assert.match(urls.at(-1)!, /gemini-3\.8-flash:generateContent/);
@@ -175,7 +175,7 @@ test("Фото без текста: оригинал, таблица и схем
   assert.ok(!JSON.stringify(shared).includes(image));
 });
 
-test("Неполный лист с потерей числа повторяется до выдачи результата", async (t) => {
+test("Пропущенное условие возвращается в лист без повторного вызова ИИ", async (t) => {
   const old = process.env.GEMINI_API_KEY;
   process.env.GEMINI_API_KEY = "test";
   t.after(() => {
@@ -190,6 +190,7 @@ test("Неполный лист с потерей числа повторяет�
       const schema = JSON.parse(String(options.body)).generationConfig
         .responseJsonSchema;
       assert.ok(schema.required.includes("exercises"));
+      assert.ok(!schema.properties.sourceText && !schema.properties.unreadable);
       assert.deepEqual(schema.properties.exercises.items.properties.kind.enum, [
         "number",
       ]);
@@ -209,7 +210,8 @@ test("Неполный лист с потерей числа повторяет�
     request({ ...input, text: "Сравни 17 и 9.", exerciseKind: "number" }),
   );
   assert.equal(res.status, 200);
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
+  assert.match((await res.json()).card.adaptedText,/Сравни 17 и 9\./);
 });
 test("An upstream 429 passes the same image through Cloudflare and OpenRouter; mixed errors are not reported as exhausted quota", async (t) => {
   const previous = { ...process.env };

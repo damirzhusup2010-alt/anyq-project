@@ -44,7 +44,7 @@ const initial: Input = {
   sor: false,
   grade: "5-11",
 };
-const serverIssues = ["unread", "configuration", "timeout", "quota", "provider_busy", "local_rate_limit", "upstream", "invalid_input", "invalid_output", "blocked"] as const;
+const serverIssues = ["unread", "configuration", "timeout", "quota", "provider_busy", "local_rate_limit", "budget_unavailable", "upstream", "invalid_input", "invalid_output", "blocked"] as const;
 type AdaptIssue = typeof serverIssues[number] | "tooLarge" | "network";
 function readIssue(code:unknown, status:number):AdaptIssue {
   if (status === 413) return "tooLarge";
@@ -110,7 +110,7 @@ export default function Studio() {
     const timer = window.setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, 145_000);
+    }, photo ? 103_000 : 85_000);
     let result: AdaptResult;
     try {
       const body = JSON.stringify({

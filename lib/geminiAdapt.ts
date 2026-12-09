@@ -1,6 +1,12 @@
 import { z } from "zod";
-import { setTimeout as delay } from "node:timers/promises";
-import { validExercise, type Kind } from "./exercises.ts";
+import { normalizeWorksheet, retainSourceGivens } from "./worksheetOutput.ts";
+import { attachmentInstruction } from "./adaptPrompt.ts";
+import {
+  validExercise,
+  needsItems,
+  needsOptions,
+  type Kind,
+} from "./exercises.ts";
 import { worksheetSchema } from "./types.ts";
 
 import {
@@ -124,9 +130,22 @@ function httpFailure(
   );
 }
 
+function finalFailure(failures: AdaptFailure[]) {
+  if (failures.every((f) => f.code === "quota")) return failures[0];
+  if (failures.every((f) => f.status === 429))
+    return new AdaptFailure("provider_busy", 429);
+  return (
+    failures.find((f) => f.code === "invalid_output") ??
+    failures.find((f) => f.code === "timeout") ??
+    failures.find((f) => f.status !== 429) ??
+    new AdaptFailure("upstream", 503)
+  );
+}
 type Parts = (
   { text: string } | { inlineData: { mimeType: string; data: string } }
 )[];
+// Warm instances remember short provider outages without storing material or user identifiers.
+const cooling = new Map<string, { until: number; failure: AdaptFailure }>();
 export async function generateWorksheet(
   key: string,
   system: string,
@@ -139,15 +158,15 @@ export async function generateWorksheet(
     grade?: number;
     subject?: string;
     exerciseKind?: Kind;
+    isSor?: boolean;
   },
   onlyProvider?: Provider,
   firstProvider?: Provider,
 ) {
-  const { text: source, grade, subject, exerciseKind } = material;
+  const { text: source, exerciseKind } = material;
   const freeModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
   const configured = process.env.GEMINI_MODEL?.trim() || "";
   const primary = freeModels.includes(configured) ? configured : freeModels[0];
-  const backup = freeModels.find((model) => model !== primary)!;
   const canChat = parts.every(
     (p) => !("inlineData" in p) || p.inlineData.mimeType.startsWith("image/"),
   );
@@ -165,12 +184,11 @@ export async function generateWorksheet(
     add("cloudflare", cloudModel);
   if (process.env.OPENROUTER_API_KEY?.trim())
     add("openrouter", canChat ? routerModel : "meta/muse-ember-1.1:free");
-  if (canChat && process.env.OPENROUTER_API_KEY?.trim())
-    add("openrouter", "google/gemma-4-26b-a4b-it:free");
-  if (key) {
-    if (pending.length === 1) add("gemini", primary);
-    add("gemini", backup);
-  }
+  if (!onlyProvider && pending.length === 1 && pending[0].provider === "gemini")
+    add(
+      "gemini",
+      freeModels.find((m) => m !== primary)!,
+    );
   if (!pending.length) throw new AdaptFailure("configuration", 503);
   if (firstProvider)
     pending.sort(
@@ -178,17 +196,52 @@ export async function generateWorksheet(
         Number(b.provider === firstProvider) -
         Number(a.provider === firstProvider),
     );
-  const deadline = Date.now() + 128000;
+  const failures: AdaptFailure[] = [];
+  if (process.env.VERCEL && !onlyProvider) {
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const state = cooling.get(pending[i].model);
+      if (state && state.until > Date.now()) {
+        failures.push(state.failure);
+        pending.splice(i, 1);
+      }
+    }
+    if (!pending.length) throw finalFailure(failures);
+  }
+  const deadline = Date.now() + (kind === "text" ? 64000 : 83000);
+  system = kind === "text" ? system : system + "\n" + attachmentInstruction;
   const outputSchema = structuredClone(schema);
   outputSchema.required.push("lang", "exercises");
+  if (material.isSor === false) delete outputSchema.properties.sorDescriptors;
+  if (kind === "text") delete outputSchema.properties.sourceText;
   if (kind !== "text") {
     outputSchema.properties.unreadable = { type: "boolean" };
     outputSchema.required.push("sourceText", "unreadable");
   }
-  if (exerciseKind)
-    outputSchema.properties.exercises.items.properties.kind.enum = [
-      exerciseKind,
-    ];
+  const groups: Kind[][] = exerciseKind
+    ? [[exerciseKind]]
+    : [
+        ["open", "short", "number", "boolean", "custom"],
+        ["single", "multiple", "order"],
+        ["gap"],
+        ["match", "classify"],
+        ["table"],
+      ];
+  const variants = groups.map((group) => {
+    const item = structuredClone(outputSchema.properties.exercises.items);
+    item.properties.kind.enum = group;
+    if (needsItems(group[0])) {
+      item.required.push("items");
+      item.properties.items.minItems = 1;
+    } else delete item.properties.items;
+    if (needsOptions(group[0])) {
+      item.required.push("options");
+      item.properties.options.minItems = group[0] === "table" ? 1 : 2;
+    } else delete item.properties.options;
+    return item;
+  });
+  outputSchema.properties.exercises.items =
+    variants.length === 1 ? variants[0] : { anyOf: variants };
+  outputSchema.properties.exercises.minItems = 1;
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: "user", parts }],
@@ -198,7 +251,6 @@ export async function generateWorksheet(
       thinkingConfig: { thinkingLevel: "LOW" },
     },
   });
-  const failures: AdaptFailure[] = [];
   let attempts = 0;
   while (pending.length) {
     signal.throwIfAborted();
@@ -209,15 +261,9 @@ export async function generateWorksheet(
     const timeout = AbortSignal.timeout(
       Math.min(
         remaining,
-        provider === "cloudflare"
-          ? 52000
-          : provider === "openrouter"
-            ? 42000
-            : model === backup
-              ? 28000
-              : kind === "text"
-                ? 22000
-                : 30000,
+        kind === "text"
+          ? { gemini: 12000, cloudflare: 22000, openrouter: 30000 }[provider]
+          : { gemini: 14500, cloudflare: 30500, openrouter: 38000 }[provider],
       ),
     );
     attempts++;
@@ -310,7 +356,7 @@ export async function generateWorksheet(
         if (parsed.unreadable === true) throw new AdaptFailure("unread", 422);
         delete parsed.unreadable;
       }
-      const checked = worksheetSchema.safeParse(parsed);
+      const checked = worksheetSchema.safeParse(normalizeWorksheet(parsed));
       if (
         !checked.success ||
         !checked.data.exercises?.length ||
@@ -332,48 +378,11 @@ export async function generateWorksheet(
       }
       if (kind !== "text" && !checked.data.sourceText?.trim())
         throw new AdaptFailure("unread", 422);
-      // Numbered instructions and page numbers are layout, while quantities in the material must survive adaptation.
-      const original = (
+      const original =
         kind === "text"
           ? source
-          : [source, checked.data.sourceText].filter(Boolean).join("\n")
-      )
-        .replace(
-          /\d{1,2}\s*[-–]?\s*(?:сынып|класс)(?!\p{L})|(?:класс|сынып)\s*[:№]?\s*\d{1,2}(?!\d)/giu,
-          "",
-        )
-        .replace(/^\s*\d+[.)]\s+|^\s*\d+\s*$/gm, "");
-      const quantities = (value: string) =>
-        value
-          .replace(/(\d)[\u00a0\u202f](?=\d{3}\b)/gu, "$1")
-          .replace(/(\d),(?=\d)/g, "$1.")
-          .match(/\d+(?:\.\d+)?/g) ?? [];
-      const printed = new Set(
-        quantities(
-          JSON.stringify([
-            grade,
-            subject,
-            checked.data.title,
-            checked.data.adaptedText,
-            checked.data.steps,
-            checked.data.exercises,
-            checked.data.adaptedTable,
-            checked.data.visualSupport,
-            checked.data.sorDescriptors,
-            checked.data.learningGoal,
-          ]),
-        ),
-      );
-      if (quantities(original).some((n) => !printed.has(n))) {
-        console.warn(
-          JSON.stringify({
-            event: "adapt_validation",
-            requestId,
-            field: "source_numbers",
-          }),
-        );
-        throw new AdaptFailure("invalid_output", 502, "temporary");
-      }
+          : [source, checked.data.sourceText].filter(Boolean).join("\n");
+      const retained = retainSourceGivens(checked.data, original);
       console.info(
         JSON.stringify({
           event: "adapt",
@@ -383,6 +392,7 @@ export async function generateWorksheet(
           provider,
           attempt: attempts,
           status: 200,
+          retained,
           ms: Date.now() - started,
         }),
       );
@@ -415,28 +425,34 @@ export async function generateWorksheet(
         for (let i = pending.length - 1; i >= 0; i--)
           if (pending[i].provider === provider) pending.splice(i, 1);
       } else if (failure.retry === "never") throw failure;
-      if (failure.retry === "model") {
-        for (let i = pending.length - 1; i >= 0; i--)
-          if (pending[i].model === model) pending.splice(i, 1);
-      } else if (
-        failure.code === "timeout" &&
-        pending[0]?.model === model &&
-        pending.length > 1
-      )
-        pending.shift();
-      if (!pending.length) {
-        if (failure.status !== 429 || failures.every((f) => f.code === "quota"))
-          throw failure;
-        if (failures.every((f) => f.status === 429))
-          throw new AdaptFailure("provider_busy", 429);
-        throw new AdaptFailure("upstream", 503);
+      if (
+        process.env.VERCEL &&
+        !onlyProvider &&
+        (
+          [
+            "provider_busy",
+            "quota",
+            "upstream",
+            "timeout",
+            "configuration",
+          ] as string[]
+        ).includes(failure.code)
+      ) {
+        const cooldown =
+          failure.code === "quota"
+            ? 300000
+            : failure.code === "configuration"
+              ? 60000
+              : failure.code === "timeout"
+                ? 15000
+                : 10000;
+        cooling.set(model, {
+          until:
+            Date.now() + Math.max(cooldown, Math.min(failure.wait, 300000)),
+          failure,
+        });
       }
-      const backoff =
-        Math.min(3500, 800 * 2 ** (attempts - 1)) + Math.random() * 400;
-      const pause =
-        pending[0]?.model === model ? Math.max(failure.wait, backoff) : 0;
-      if (pause >= deadline - Date.now()) throw failure;
-      await delay(pause, undefined, { signal });
+      if (!pending.length) throw finalFailure(failures);
     }
   }
   throw new AdaptFailure("upstream", 503);
